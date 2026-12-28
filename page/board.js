@@ -64,9 +64,59 @@ function formatNextCheck(entry, schedule) {
   return entry.nextCheckDate || formatTime(entry.nextCheckAtMs);
 }
 
+let currentProviderFilter = "codex";
+let currentDefaultModel = "";
+
+function pickProviderFilter(cfg) {
+  const providers = Array.isArray(cfg.targetProviders) ? cfg.targetProviders : [];
+  if (providers.length > 0 && providers[0]) return providers[0];
+  const kinds = Array.isArray(cfg.targetKinds) ? cfg.targetKinds : ["codex"];
+  return kinds[0] || "codex";
+}
+
+async function loadGatewayModels(providerFilter) {
+  const select = el("retestModelSelect");
+  if (!select) return;
+  const previous = select.value || currentDefaultModel;
+  try {
+    const query = providerFilter ? `?provider=${encodeURIComponent(providerFilter)}` : "";
+    const res = await fetch(`api/models${query}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const models = Array.isArray(data.models) ? data.models : [];
+
+    select.textContent = "";
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = currentDefaultModel
+      ? `默认 (${currentDefaultModel})`
+      : "默认（跟随配置）";
+    select.append(defaultOpt);
+
+    for (const m of models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id;
+      select.append(opt);
+    }
+
+    if (previous && models.some((m) => m.id === previous)) {
+      select.value = previous;
+    } else if (currentDefaultModel && models.some((m) => m.id === currentDefaultModel)) {
+      select.value = currentDefaultModel;
+    } else {
+      select.value = "";
+    }
+  } catch {
+    // Keep existing options when gateway model list cannot be reached.
+  }
+}
+
 function renderState(data) {
   const cfg = data.config || {};
   const schedule = cfg.schedule || {};
+  currentProviderFilter = pickProviderFilter(cfg);
+  currentDefaultModel = cfg.probeModel || "";
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const passed = accounts.filter((a) => a.status === "passed" && !a.blocked).length;
   const deferred = accounts.filter((a) => a.status === "deferred").length;
@@ -164,6 +214,7 @@ async function refresh(silent = false) {
   try {
     const data = await fetchState();
     renderState(data);
+    await loadGatewayModels(currentProviderFilter);
     if (!silent) showToast("已刷新");
   } catch (err) {
     showToast(`刷新失败：${String(err?.message || err)}`);
@@ -177,8 +228,11 @@ async function retestAccount(ref, btn) {
   const orig = btn.textContent;
   btn.textContent = "检测中…";
   try {
+    const chosenModel = el("retestModelSelect")?.value || "";
     const res = await fetch(`api/accounts/${encodeURIComponent(ref)}/retest`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(chosenModel ? { model: chosenModel } : {}),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);

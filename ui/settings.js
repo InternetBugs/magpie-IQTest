@@ -27,7 +27,17 @@ const DEFAULTS = {
   boardPort: 3527,
 };
 
+const CUSTOM_MODEL_VALUE = "__custom__";
+
+const KNOWN_MODELS_BY_PROVIDER = {
+  codex: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5", "o3-mini"],
+};
+
 let currentOptions = {};
+let availableProviders = [];
+let selectedProviderId = "codex";
+let usingFallbackProviders = false;
+let selectedProbeModel = "";
 
 function el(id) {
   return document.getElementById(id);
@@ -74,6 +84,202 @@ function syncVisibility() {
   setBadge(el("optEnabled").checked);
 }
 
+function inferSelectedProvider(opts) {
+  const providers = Array.isArray(opts.targetProviders) ? opts.targetProviders : [];
+  if (providers.length > 0 && typeof providers[0] === "string" && providers[0].trim()) {
+    return providers[0].trim();
+  }
+  const kinds = Array.isArray(opts.targetKinds) ? opts.targetKinds : ["codex"];
+  if (kinds.some((k) => String(k).trim().toLowerCase() === "codex")) {
+    return "codex";
+  }
+  if (kinds.length > 0 && typeof kinds[0] === "string" && kinds[0].trim()) {
+    return kinds[0].trim();
+  }
+  return "codex";
+}
+
+function createIconNode(provider) {
+  const box = document.createElement("span");
+  box.className = "iq-prov-icon";
+  box.setAttribute("aria-hidden", "true");
+  const icon = provider && provider.icon;
+  if (icon && typeof icon === "object" && typeof icon.src === "string" && icon.src.startsWith("data:")) {
+    if (icon.mono) {
+      const mask = document.createElement("span");
+      mask.className = "iq-prov-mask";
+      const safeUrl = `url("${icon.src.replace(/"/g, "%22")}")`;
+      mask.style.webkitMaskImage = safeUrl;
+      mask.style.maskImage = safeUrl;
+      box.append(mask);
+      return box;
+    }
+    const img = document.createElement("img");
+    img.src = icon.src;
+    img.alt = "";
+    box.append(img);
+    return box;
+  }
+  const label = String(provider?.name || provider?.id || "?").trim();
+  box.textContent = label.slice(0, 1).toUpperCase();
+  return box;
+}
+
+function modelsForProvider(providerId, opts) {
+  const catalog = opts && opts.modelCatalog && typeof opts.modelCatalog === "object"
+    ? opts.modelCatalog
+    : {};
+  const fromCatalog = Array.isArray(catalog[providerId])
+    ? catalog[providerId].filter((m) => typeof m === "string" && m.trim()).map((m) => m.trim())
+    : [];
+  const lower = String(providerId || "").toLowerCase();
+  const presets = KNOWN_MODELS_BY_PROVIDER[lower] || [];
+  const merged = [];
+  for (const id of [...fromCatalog, ...presets]) {
+    if (!merged.includes(id)) merged.push(id);
+  }
+  return merged;
+}
+
+function renderModelPicker() {
+  const select = el("optProbeModelSelect");
+  const customInput = el("optProbeModel");
+  const hint = el("modelHint");
+  const models = modelsForProvider(selectedProviderId, currentOptions);
+
+  select.textContent = "";
+  const followOpt = document.createElement("option");
+  followOpt.value = "";
+  followOpt.textContent = "跟随当前请求模型";
+  select.append(followOpt);
+
+  for (const m of models) {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    select.append(opt);
+  }
+
+  const customOpt = document.createElement("option");
+  customOpt.value = CUSTOM_MODEL_VALUE;
+  customOpt.textContent = "手动输入该供应商的其他模型…";
+  select.append(customOpt);
+
+  if (!selectedProbeModel) {
+    select.value = "";
+    customInput.hidden = true;
+    customInput.value = "";
+  } else if (models.includes(selectedProbeModel)) {
+    select.value = selectedProbeModel;
+    customInput.hidden = true;
+    customInput.value = selectedProbeModel;
+  } else {
+    select.value = CUSTOM_MODEL_VALUE;
+    customInput.hidden = false;
+    customInput.value = selectedProbeModel;
+  }
+
+  hint.textContent = models.length > 0
+    ? `当前为 ${selectedProviderId} 的候选模型（面板沙盒禁止直连网关，完整实时列表请在「Plugins › 降智检测」看板查看）。`
+    : `未在面板内预置 ${selectedProviderId} 的模型列表，可选「手动输入」或到「Plugins › 降智检测」看板从网关实时选择。`;
+}
+
+function renderProviderPicker() {
+  const picker = el("providerPicker");
+  const selectRow = el("providerSelectRow");
+  const select = el("optProviderSelect");
+  const iconSlot = el("selectedProviderIcon");
+  const hint = el("providerHint");
+
+  const list = availableProviders.slice();
+  if (selectedProviderId && !list.some((p) => p.id === selectedProviderId)) {
+    list.unshift({ id: selectedProviderId, name: `${selectedProviderId}（已保存）` });
+  }
+
+  const useSelect = list.length > 6;
+  picker.hidden = useSelect;
+  selectRow.hidden = !useSelect;
+
+  if (useSelect) {
+    select.textContent = "";
+    for (const p of list) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id;
+      opt.selected = p.id === selectedProviderId;
+      select.append(opt);
+    }
+    const current = list.find((p) => p.id === selectedProviderId) || list[0];
+    if (current) {
+      const node = createIconNode(current);
+      iconSlot.className = node.className;
+      iconSlot.replaceChildren(...node.childNodes);
+    }
+  } else {
+    picker.textContent = "";
+    for (const p of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "iq-prov-option";
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", String(p.id === selectedProviderId));
+      btn.title = p.id;
+
+      const label = document.createElement("span");
+      label.textContent = p.name || p.id;
+
+      const check = document.createElement("span");
+      check.className = "iq-prov-check";
+      check.setAttribute("aria-hidden", "true");
+      check.textContent = "✓";
+
+      btn.append(createIconNode(p), label, check);
+      btn.addEventListener("click", () => {
+        selectedProviderId = p.id;
+        renderProviderPicker();
+        renderModelPicker();
+      });
+      picker.append(btn);
+    }
+  }
+
+  hint.textContent = usingFallbackProviders
+    ? "未能读取到 Magpie 供应商列表，暂显示默认 codex；可点击右侧重试。"
+    : `已读取 ${availableProviders.length} 个供应商，点选一个作为检测目标。`;
+}
+
+async function loadProviders() {
+  const btn = el("reloadProvidersBtn");
+  btn.disabled = true;
+  try {
+    if (window.magpie && typeof window.magpie.read === "function") {
+      const res = await window.magpie.read("providers:list");
+      if (Array.isArray(res) && res.length > 0) {
+        availableProviders = res
+          .filter((p) => p && typeof p.id === "string" && p.id.trim())
+          .map((p) => ({
+            id: p.id.trim(),
+            name: typeof p.name === "string" && p.name.trim() ? p.name.trim() : p.id.trim(),
+            icon: p.icon || null,
+          }));
+        usingFallbackProviders = false;
+      } else {
+        availableProviders = [{ id: "codex", name: "Codex" }];
+        usingFallbackProviders = true;
+      }
+    } else {
+      availableProviders = [{ id: "codex", name: "Codex" }];
+      usingFallbackProviders = true;
+    }
+  } catch {
+    availableProviders = [{ id: "codex", name: "Codex" }];
+    usingFallbackProviders = true;
+  } finally {
+    btn.disabled = false;
+    renderProviderPicker();
+  }
+}
+
 function populateForm(raw) {
   const opts = raw && typeof raw === "object" ? raw : {};
   const schedule = opts.schedule && typeof opts.schedule === "object" ? opts.schedule : {};
@@ -84,13 +290,22 @@ function populateForm(raw) {
     opts.methodConfig ||
     {};
 
+  selectedProviderId = inferSelectedProvider(opts);
+  selectedProbeModel = typeof opts.probeModel === "string" ? opts.probeModel.trim() : "";
+
   el("optEnabled").checked = opts.enabled !== false;
   el("optScheduleMode").value = schedule.mode === "interval" ? "interval" : "daily";
   el("optTimezone").value = typeof schedule.timezone === "string" ? schedule.timezone : "";
   el("optIntervalMinutes").value = intOr(schedule.intervalMinutes, 1440, 1, 525600);
   el("optDeferMinutes").value = intOr(schedule.deferMinutes, 1440, 1, 525600);
-  el("optProbeModel").value = typeof opts.probeModel === "string" ? opts.probeModel : "";
-  el("optTargetKinds").value = formatList(Array.isArray(opts.targetKinds) ? opts.targetKinds : ["codex"]);
+
+  const extraProviders = (Array.isArray(opts.targetProviders) ? opts.targetProviders : [])
+    .filter((id) => id !== selectedProviderId);
+  const extraKinds = (Array.isArray(opts.targetKinds) ? opts.targetKinds : [])
+    .filter((k) => !(selectedProviderId === "codex" && String(k).toLowerCase() === "codex"));
+
+  el("optTargetProviders").value = formatList(extraProviders);
+  el("optTargetKinds").value = formatList(extraKinds);
   el("optMethod").value = isCustom ? "custom" : "japan-pm";
 
   el("optCustomName").value = typeof customCfg.name === "string" ? customCfg.name : "";
@@ -104,7 +319,6 @@ function populateForm(raw) {
     opts.onProbeError === "skip" || opts.onProbeError === "defer" ? opts.onProbeError : "allow";
   el("optRetryAfter").value = intOr(opts.retryAfterMinutes, 5, 1, 1440);
 
-  el("optTargetProviders").value = formatList(opts.targetProviders);
   el("optTargetModels").value = formatList(opts.targetModels);
   el("optModelPattern").value =
     typeof opts.modelPattern === "string" && opts.modelPattern.trim()
@@ -120,6 +334,8 @@ function populateForm(raw) {
   el("optBoardPort").value = intOr(opts.boardPort, 3527, 1, 65535);
   el("optDiscoverNew").checked = opts.discoverNewAccounts !== false;
 
+  renderProviderPicker();
+  renderModelPicker();
   syncVisibility();
 }
 
@@ -128,6 +344,15 @@ function collectOptions() {
   const methodId = isCustom
     ? (currentOptions.method && currentOptions.method !== "japan-pm" ? currentOptions.method : "custom")
     : "japan-pm";
+
+  const extraProviders = parseList(el("optTargetProviders").value);
+  const extraKinds = parseList(el("optTargetKinds").value).map((s) => s.toLowerCase());
+  const targetKinds = selectedProviderId === "codex"
+    ? Array.from(new Set(["codex", ...extraKinds]))
+    : extraKinds;
+  const targetProviders = selectedProviderId && selectedProviderId !== "codex"
+    ? Array.from(new Set([selectedProviderId, ...extraProviders]))
+    : extraProviders;
 
   const next = {
     ...currentOptions,
@@ -143,11 +368,14 @@ function collectOptions() {
       deferMinutes: intOr(el("optDeferMinutes").value, 1440, 1, 525600),
     },
     method: methodId,
-    targetKinds: parseList(el("optTargetKinds").value).map((s) => s.toLowerCase()),
-    targetProviders: parseList(el("optTargetProviders").value),
+    targetKinds,
+    targetProviders,
     targetModels: parseList(el("optTargetModels").value),
     modelPattern: el("optModelPattern").value.trim() || DEFAULT_MODEL_PATTERN,
-    probeModel: el("optProbeModel").value.trim(),
+    probeModel:
+      el("optProbeModelSelect").value === CUSTOM_MODEL_VALUE
+        ? el("optProbeModel").value.trim()
+        : el("optProbeModelSelect").value.trim(),
     probeMaxTokens: intOr(currentOptions.probeMaxTokens, DEFAULTS.probeMaxTokens, 16, 4096),
     probeTimeoutMs: intOr(el("optProbeTimeout").value, 12000, 1000, 28000),
     maxProbesPerRequest: intOr(el("optMaxProbes").value, 3, 1, 10),
@@ -188,6 +416,28 @@ async function init() {
   el("optScheduleMode").addEventListener("change", syncVisibility);
   el("optMethod").addEventListener("change", syncVisibility);
   el("optEnabled").addEventListener("change", syncVisibility);
+  el("optProviderSelect").addEventListener("change", () => {
+    selectedProviderId = el("optProviderSelect").value;
+    renderProviderPicker();
+    renderModelPicker();
+  });
+  el("optProbeModelSelect").addEventListener("change", () => {
+    const val = el("optProbeModelSelect").value;
+    const customInput = el("optProbeModel");
+    if (val === CUSTOM_MODEL_VALUE) {
+      customInput.hidden = false;
+      customInput.focus();
+      selectedProbeModel = customInput.value.trim();
+    } else {
+      customInput.hidden = true;
+      customInput.value = val;
+      selectedProbeModel = val;
+    }
+  });
+  el("optProbeModel").addEventListener("input", () => {
+    selectedProbeModel = el("optProbeModel").value.trim();
+  });
+  el("reloadProvidersBtn").addEventListener("click", loadProviders);
 
   el("resetBtn").addEventListener("click", () => {
     populateForm(DEFAULTS);
@@ -230,6 +480,7 @@ async function init() {
       currentOptions = loaded && typeof loaded === "object" ? loaded : {};
     }
     populateForm(currentOptions);
+    await loadProviders();
     setFeedback("保存配置后会重启一次 Bun 宿主以加载新参数。");
   } catch (err) {
     el("statusBadge").textContent = "读取失败";

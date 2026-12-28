@@ -22,6 +22,9 @@
   "magpie": {
     "middleware": "./iqtest.middleware.js",
     "hooks": "./iqtest.hooks.js",
+    "permissions": [
+      "providers:list"
+    ],
     "panels": [
       {
         "slot": "settings",

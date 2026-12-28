@@ -49,22 +49,24 @@
         <input id="optDeferMinutes" type="number" min="1" max="525600" step="1" />
       </div>
 
-      <label class="iq-label" for="optProbeModel">测试模型</label>
+      <label class="iq-label" for="optProbeModelSelect">测试模型</label>
       <div class="iq-control">
-        <input id="optProbeModel" type="text" list="probeModelList" placeholder="留空则沿用当前请求模型，也可自由填写" />
-        <datalist id="probeModelList">
-          <option value="gpt-5"></option>
-          <option value="gpt-5.3-codex"></option>
-          <option value="gpt-5.4"></option>
-          <option value="gpt-5.4-mini"></option>
-          <option value="o3-mini"></option>
-        </datalist>
+        <select id="optProbeModelSelect"></select>
+        <input id="optProbeModel" type="text" placeholder="输入该供应商下的模型 ID" hidden />
+        <span id="modelHint" class="iq-hint">跟随上方选中的供应商切换；如需实时读取网关模型列表，可在「Plugins › 降智检测」看板中查看与重测。</span>
       </div>
 
-      <label class="iq-label" for="optTargetKinds">目标账号类型</label>
+      <label class="iq-label" for="optProviderSelect">目标供应商</label>
       <div class="iq-control">
-        <input id="optTargetKinds" type="text" placeholder="codex" />
-        <span class="iq-hint">多个类型用英文逗号分隔，默认 codex。</span>
+        <div id="providerPicker" class="iq-provider-picker" role="radiogroup" aria-label="目标供应商"></div>
+        <div id="providerSelectRow" class="iq-provider-select-row" hidden>
+          <span id="selectedProviderIcon" class="iq-prov-icon" aria-hidden="true"></span>
+          <select id="optProviderSelect"></select>
+        </div>
+        <div class="iq-provider-meta">
+          <span id="providerHint" class="iq-hint">正在读取 Magpie 供应商列表…</span>
+          <button id="reloadProvidersBtn" type="button" class="iq-link-btn">刷新列表</button>
+        </div>
       </div>
 
       <label class="iq-label" for="optMethod">检测方法</label>
@@ -144,7 +146,12 @@
       <div class="iq-grid iq-spaced">
         <label class="iq-label" for="optTargetProviders">追加 Provider ID</label>
         <div class="iq-control">
-          <input id="optTargetProviders" type="text" placeholder="逗号分隔，留空仅按账号类型匹配" />
+          <input id="optTargetProviders" type="text" placeholder="逗号分隔，留空仅使用上方选中的供应商" />
+        </div>
+
+        <label class="iq-label" for="optTargetKinds">追加账号类型</label>
+        <div class="iq-control">
+          <input id="optTargetKinds" type="text" placeholder="例如 codex，逗号分隔" />
         </div>
 
         <label class="iq-label" for="optTargetModels">追加模型别名</label>
