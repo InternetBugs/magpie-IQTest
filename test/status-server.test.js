@@ -19,6 +19,7 @@ test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
   assert.equal(pkg.magpie.middleware, "./iqtest.middleware.js");
   assert.equal(pkg.magpie.hooks, "./iqtest.hooks.js");
   assert.equal(pkg.magpie.panels[0].slot, "settings");
+  assert.equal(pkg.magpie.page.file, pkg.magpie.panels[0].file);
   assert.deepEqual(pkg.magpie.permissions, ["providers:list"]);
   assert.equal(pkg.magpie.page.service.port, 3527);
   assert.equal(pkg.magpie.page.service.option, "boardPort");
@@ -32,19 +33,18 @@ test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
     pkg.main,
     pkg.magpie.middleware,
     pkg.magpie.hooks,
-    pkg.magpie.panels[0].file,
     pkg.magpie.page.file,
     "page/board.html",
     "page/board.js",
     "page/board.css",
-    "page/boot.js",
+    "ui/boot.js",
     "ui/settings.js",
     "ui/settings.css",
   ]) {
     assert.equal(fs.existsSync(path.resolve(rel)), true, `missing file: ${rel}`);
   }
 
-  for (const htmlRel of ["ui/settings.html", "page/index.html", "page/board.html"]) {
+  for (const htmlRel of [pkg.magpie.page.file, "page/board.html"]) {
     const html = fs.readFileSync(path.resolve(htmlRel), "utf8");
     const scriptTags = html.match(/<script\b[^>]*>/gi) || [];
     for (const tag of scriptTags) {

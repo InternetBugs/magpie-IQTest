@@ -61,7 +61,7 @@
       "titles": {
         "zh": "降智检测"
       },
-      "file": "./page/index.html",
+      "file": "./ui/settings.html",
       "service": {
         "port": 3527,
         "option": "boardPort"

@@ -2,6 +2,15 @@
   color-scheme: light dark;
 }
 
+:root[data-theme="dark"] {
+  --magpie-fg: #f4f4f5;
+  --magpie-muted: #a1a1aa;
+  --magpie-green: #4ade80;
+  --magpie-amber: #fbbf24;
+  --magpie-red: #f87171;
+  --magpie-accent: #3b82f6;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -18,6 +27,31 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.settings-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
+}
+
+.settings-page .iq-title {
+  display: none;
+}
+
+#settingsHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+#settingsHeader h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
 }
 
 .iq-head {
@@ -392,6 +426,10 @@ button:disabled {
 }
 
 @media (max-width: 480px) {
+  .settings-page {
+    padding: 16px;
+  }
+
   .iq-grid {
     grid-template-columns: 1fr;
     gap: 4px;

@@ -412,7 +412,7 @@ function collectOptions() {
   return next;
 }
 
-async function init() {
+async function initSettings() {
   el("optScheduleMode").addEventListener("change", syncVisibility);
   el("optMethod").addEventListener("change", syncVisibility);
   el("optEnabled").addEventListener("change", syncVisibility);
@@ -472,8 +472,6 @@ async function init() {
   });
 
   try {
-    if (!window.magpie?.options) throw new Error("请在 Magpie 中打开降智检测设置。");
-    await window.magpie.ready;
     const loaded = await window.magpie.options.get();
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) {
       throw new Error("Magpie 返回的配置格式有误，请重新打开设置。");
@@ -488,7 +486,6 @@ async function init() {
     el("statusBadge").textContent = "读取失败";
     el("statusBadge").setAttribute("data-tone", "err");
     setFeedback(`读取配置失败：${String(err?.message || err)}`, "err");
+    el("retryBtn").hidden = false;
   }
 }
-
-init();

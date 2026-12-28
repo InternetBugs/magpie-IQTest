@@ -7,9 +7,16 @@
   <script src="_magpie/bridge.js"></script>
   <link rel="stylesheet" href="settings.css" />
   <script src="settings.js" defer></script>
+  <script src="boot.js" defer></script>
 </head>
 <body>
-  <div id="settingsForm" class="iq-form" role="form" aria-label="降智检测设置">
+  <p id="bootMsg" role="status">正在读取配置…</p>
+  <button id="retryBtn" type="button" hidden>重试连接</button>
+  <div id="settingsForm" class="iq-form" role="form" aria-label="降智检测设置" hidden>
+    <header id="settingsHeader" hidden>
+      <h1>降智检测设置</h1>
+      <button id="backToBoard" type="button">返回看板</button>
+    </header>
     <div class="iq-head">
       <div class="iq-head-main">
         <span class="iq-title">magpie-iqtest</span>

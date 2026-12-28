@@ -10,6 +10,28 @@ function el(id) {
   return document.getElementById(id);
 }
 
+function bindSettingsButton() {
+  const address = new URLSearchParams(location.hash.slice(1)).get("settings");
+  if (!address || window.parent === window) return;
+
+  let settings;
+  try {
+    settings = new URL(address);
+  } catch {
+    return;
+  }
+  // Only navigate within the current Magpie proxy or back to its desktop window.
+  if (!/^\/_magpie\/plugin\/[a-f0-9]{32}\/settings\.html$/.test(settings.pathname)) return;
+  const desktop = settings.origin === "http://wails.localhost" ||
+    (settings.protocol === "wails:" && settings.host === "localhost");
+  const proxy = new URL("_magpie/service/board.html", settings);
+  if (!desktop && (proxy.origin !== location.origin || proxy.pathname !== location.pathname)) return;
+
+  const button = el("settingsBtn");
+  button.hidden = false;
+  button.addEventListener("click", () => location.replace(settings.href));
+}
+
 const boardToken = document.querySelector('meta[name="iqtest-token"]').content;
 
 async function requestBoard(path, options = {}) {
@@ -299,6 +321,7 @@ async function clearAllDeferred() {
   }
 }
 
+bindSettingsButton();
 el("refreshBtn").addEventListener("click", () => refresh(false));
 el("clearDeferredBtn").addEventListener("click", clearAllDeferred);
 refresh(true);
