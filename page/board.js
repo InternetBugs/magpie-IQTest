@@ -124,7 +124,7 @@ function renderState(data) {
     ansTd.title = [entry.lastAnswer, entry.lastReason, entry.lastError].filter(Boolean).join("\n");
 
     const nextTd = document.createElement("td");
-    nextTd.className = "mono";
+    nextTd.className = "mono nowrap";
     nextTd.textContent = formatNextCheck(entry, schedule);
 
     const actTd = document.createElement("td");

@@ -119,10 +119,20 @@ body {
   gap: 6px;
   font-size: 12px;
   color: var(--magpie-muted, #63636e);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.iq-mini-field input {
-  width: 72px;
+.iq-inline > select {
+  width: auto;
+  min-width: 156px;
+  flex: 0 1 auto;
+}
+
+.iq-inline > input[type="number"],
+.iq-mini-field > input[type="number"] {
+  width: 76px;
+  flex: 0 0 auto;
 }
 
 .iq-check {
