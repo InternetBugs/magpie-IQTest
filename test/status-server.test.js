@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createStatusServer } from "../lib/status-server.js";
+import { createStatusServer, parseGatewayModels } from "../lib/status-server.js";
 import {
   createEmptyState,
   loadState,
@@ -19,6 +19,7 @@ test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
   assert.equal(pkg.magpie.middleware, "./iqtest.middleware.js");
   assert.equal(pkg.magpie.hooks, "./iqtest.hooks.js");
   assert.equal(pkg.magpie.panels[0].slot, "settings");
+  assert.deepEqual(pkg.magpie.permissions, ["providers:list"]);
   assert.equal(pkg.magpie.page.service.port, 3527);
   assert.equal(pkg.magpie.page.service.option, "boardPort");
   assert.equal(pkg.magpie.options.boardPort, 3527);
@@ -86,7 +87,19 @@ test("status server serves board, enforces loopback origin/host, and handles ret
     middlewarePath: mwPath,
     now: () => nowMs + 60_000,
     logger: { log() {}, warn() {}, error() {} },
-    fetchImpl: async (_url, init) => {
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith("/v1/models")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "codex/gpt-5.4", owned_by: "codex" },
+              { id: "codex/gpt-5.3-codex", owned_by: "codex" },
+              { id: "claude/claude-sonnet-4", owned_by: "claude" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       const parsed = JSON.parse(init.body);
       probedModels.push(parsed.model);
       return new Response(
@@ -126,12 +139,31 @@ test("status server serves board, enforces loopback origin/host, and handles ret
     assert.equal(payload.accounts[0].ref, "ref-a");
     assert.equal(payload.accounts[0].blocked, true);
 
-    // POST retest flips ref-a from deferred to passed and syncs middleware.
-    const retestRes = await fetch(`${base}/api/accounts/ref-a/retest`, { method: "POST" });
+    // GET /api/models filters gateway models by selected provider.
+    const parsedAll = parseGatewayModels({
+      data: [
+        { id: "codex/gpt-5.4", owned_by: "codex" },
+        { id: "claude/claude-sonnet-4", owned_by: "claude" },
+      ],
+    }, "codex");
+    assert.deepEqual(parsedAll.providers, ["claude", "codex"]);
+    assert.deepEqual(parsedAll.models.map((m) => m.id), ["codex/gpt-5.4"]);
+
+    const modelsRes = await fetch(`${base}/api/models?provider=codex`);
+    assert.equal(modelsRes.status, 200);
+    const modelsJson = await modelsRes.json();
+    assert.deepEqual(modelsJson.models.map((m) => m.id), ["codex/gpt-5.3-codex", "codex/gpt-5.4"]);
+
+    // POST retest with explicit selected model overrides default and syncs middleware.
+    const retestRes = await fetch(`${base}/api/accounts/ref-a/retest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "codex/gpt-5.3-codex" }),
+    });
     assert.equal(retestRes.status, 200);
     const retestJson = await retestRes.json();
     assert.equal(retestJson.result.verdict, "passed");
-    assert.deepEqual(probedModels, ["gpt-5.4-mini"]);
+    assert.deepEqual(probedModels, ["codex/gpt-5.3-codex"]);
     assert.equal(loadState(statePath).accounts["ref-a"].blocked, false);
     assert.equal(readEmbeddedRevision(mwPath), loadState(statePath).revision);
 
