@@ -1,10 +1,31 @@
 {
   "name": "magpie-iqtest",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "main": "./service.js",
+  "license": "MIT",
   "description": "Magpie plugin that detects degraded GPT/Codex accounts using configurable probes (default: daily Japan PM check) and defers them until they pass again the next day.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/InternetBugs/magpie-IQTest.git"
+  },
+  "homepage": "https://github.com/InternetBugs/magpie-IQTest#readme",
+  "bugs": {
+    "url": "https://github.com/InternetBugs/magpie-IQTest/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "iqtest.middleware.js",
+    "iqtest.hooks.js",
+    "service.js",
+    "lib/",
+    "ui/",
+    "page/",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "magpie-plugin",
     "magpie",
