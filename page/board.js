@@ -48,6 +48,10 @@ async function requestBoard(path, options = {}) {
   }
   if (!res.ok) {
     const data = await res.json().catch(() => null);
+    if (res.status === 503) {
+      el("statEnabled").textContent = "同步异常";
+      el("subtitle").textContent = data?.error || "请刷新以重新同步隔离记录";
+    }
     throw new Error(data?.error || `HTTP ${res.status}`);
   }
   return res.json();
@@ -88,8 +92,8 @@ function createBadge(entry) {
   }
   if (entry.status === "deferred") {
     span.className = "badge badge-warn";
-    const days = Number(entry.consecutiveDegraded) || 1;
-    span.textContent = days > 1 ? `已延后（第 ${days} 天）` : "已延后";
+    const count = Number(entry.consecutiveDegraded) || 1;
+    span.textContent = count > 1 ? `已延后（连续 ${count} 次）` : "已延后";
     return span;
   }
   span.className = "badge badge-err";
@@ -98,13 +102,13 @@ function createBadge(entry) {
 }
 
 function formatNextCheck(entry, schedule) {
-  if (schedule && schedule.mode === "interval") {
-    return formatTime(entry.retryAfterMs || entry.nextCheckAtMs);
+  const retryAt = Number(entry.retryAfterMs) || 0;
+  const scheduledAt = Number(entry.nextCheckAtMs) || 0;
+  if (retryAt && (entry.status === "error" || retryAt > scheduledAt)) {
+    return `${formatTime(retryAt)} 重试`;
   }
-  if (entry.retryAfterMs && entry.status !== "passed") {
-    return `${formatTime(entry.retryAfterMs)} 重试`;
-  }
-  return entry.nextCheckDate || formatTime(entry.nextCheckAtMs);
+  if (schedule?.mode === "daily" && entry.nextCheckDate) return entry.nextCheckDate;
+  return formatTime(scheduledAt);
 }
 
 let currentProviderFilter = "codex";
@@ -165,10 +169,14 @@ function renderState(data) {
   el("subtitle").textContent = data.updatedAt
     ? `上次更新：${new Date(data.updatedAt).toLocaleString("zh-CN")}（rev ${data.revision || 0}）`
     : "尚未执行过任何检测";
+  if (data.pendingRetestCount) {
+    el("subtitle").textContent += ` · ${data.pendingRetestCount} 个账号等待重测`;
+  }
 
   el("statEnabled").textContent = cfg.enabled === false ? "已停用" : "运行中";
   el("statModel").textContent = cfg.probeModel || "跟随请求模型";
-  el("statKinds").textContent = (cfg.targetKinds || ["codex"]).join(", ") || "codex";
+  const targets = new Set([...(cfg.targetProviders || []), ...(cfg.targetKinds || [])]);
+  el("statKinds").textContent = Array.from(targets).join(", ") || "—";
   el("statCounts").textContent = `${accounts.length} / ${passed} / ${deferred}`;
 
   const method = cfg.method || {};
@@ -180,7 +188,10 @@ function renderState(data) {
       : cfg.onProbeError === "defer"
         ? "延后到下一轮"
         : "放行";
-  const retryText = `报错：${errLabel}（${cfg.retryAfterMinutes || 5} 分钟后重试）`;
+  const wait = cfg.retryAfterMinutes || 5;
+  const retryText = cfg.onProbeError === "defer"
+    ? `报错：${errLabel}（至少等待 ${wait} 分钟）`
+    : `报错：${errLabel}（${wait} 分钟后重试）`;
   if (Array.isArray(method.passPatterns) && method.passPatterns.length > 0) {
     const first = method.passFirst ? "优先" : "其次";
     el("methodRule").textContent = `正常：${method.passPatterns[0]}（${first}） / 降智：${(method.failPatterns || [])[0] || "无"} / ${retryText}`;
@@ -299,7 +310,7 @@ async function clearAccount(ref, btn) {
       method: "POST",
     });
     renderState(data.state);
-    showToast("已清除该账号记录，下次请求会重新检测");
+    showToast("已加入重测队列，下次匹配的请求会优先检测");
   } catch (err) {
     showToast(`操作失败：${String(err?.message || err)}`);
   } finally {
@@ -313,7 +324,7 @@ async function clearAllDeferred() {
   try {
     const data = await requestBoard("clear-deferred", { method: "POST" });
     renderState(data.state);
-    showToast(data.cleared > 0 ? `已清空 ${data.cleared} 条延后记录` : "当前没有延后记录");
+    showToast(data.cleared > 0 ? `已将 ${data.cleared} 个账号加入重测队列` : "当前没有延后记录");
   } catch (err) {
     showToast(`清空失败：${String(err?.message || err)}`);
   } finally {
