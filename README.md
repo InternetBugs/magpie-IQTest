@@ -44,8 +44,8 @@ magpie plugin add github:<owner>/magpie-IQTest
 
 插件现在自带两块原生风格界面：
 
-1. **Settings 表单面板**（`magpie.panels`，位于 `Settings › Plugins` 标签页，源码在 `ui/settings.html`）：可直接开关插件、切换每天/间隔模式、设置时区、自由填写测试模型 `probeModel`、配置目标账号类型 `codex` 或自定义题目/关键词、调整探针报错策略和高级选项。
-2. **账号状态看板**（`magpie.page` + 本地回环服务 `service.js`，源码在 `page/`）：在侧边栏 Plugins 分组多出「降智检测」页面，查看每个账号的今日状态、最近回答摘要、下次重测时间，并支持「立即重测」「解除延后」和「清空延后记录」（默认监听 `127.0.0.1:3527`，可通过 `boardPort` 修改，支持桌面端与 `magpie web` 反向代理）。
+1. **Settings 表单面板**（`magpie.panels`，位于 `Settings › Plugins` 标签页，源码在 `ui/settings.html`）：通过 `magpie.permissions: ["providers:list"]` 读取 Magpie 供应商列表供用户单选目标供应商（≤6 个展示图标按钮，>6 个自动切下拉框），下方「测试模型」下拉框跟随所选供应商联动（并保留「手动输入其他模型」；受 Magpie 面板沙盒 `connect-src 'none'` 限制，面板不能直连网关 `/v1/models`）。
+2. **账号状态看板**（`magpie.page` + 本地回环服务 `service.js`，源码在 `page/`）：在侧边栏 Plugins 分组多出「降智检测」页面，会通过 `GET /api/models?provider=<id>` 实时读取网关 `/v1/models` 供用户挑选重测模型，查看每个账号的今日状态、最近回答摘要、下次重测时间，并支持「立即重测」「解除延后」和「清空延后记录」（默认监听 `127.0.0.1:3527`，可通过 `boardPort` 修改，支持桌面端与 `magpie web` 反向代理）。
 
 ## 常用配置
 
