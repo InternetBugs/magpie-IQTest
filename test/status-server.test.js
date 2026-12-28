@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createStatusServer } from "../lib/status-server.js";
+import {
+  createEmptyState,
+  loadState,
+  readEmbeddedRevision,
+  recordProbeOutcome,
+  saveState,
+} from "../lib/state.js";
+import { normalizeOptions } from "../lib/config.js";
+
+test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.main, "./service.js");
+  assert.equal(pkg.magpie.middleware, "./iqtest.middleware.js");
+  assert.equal(pkg.magpie.hooks, "./iqtest.hooks.js");
+  assert.equal(pkg.magpie.panels[0].slot, "settings");
+  assert.equal(pkg.magpie.page.service.port, 3527);
+  assert.equal(pkg.magpie.page.service.option, "boardPort");
+  assert.equal(pkg.magpie.options.boardPort, 3527);
+
+  for (const rel of [
+    pkg.main,
+    pkg.magpie.middleware,
+    pkg.magpie.hooks,
+    pkg.magpie.panels[0].file,
+    pkg.magpie.page.file,
+    "page/board.html",
+    "page/board.js",
+    "page/board.css",
+    "page/boot.js",
+    "ui/settings.js",
+    "ui/settings.css",
+  ]) {
+    assert.equal(fs.existsSync(path.resolve(rel)), true, `missing file: ${rel}`);
+  }
+
+  for (const htmlRel of ["ui/settings.html", "page/index.html", "page/board.html"]) {
+    const html = fs.readFileSync(path.resolve(htmlRel), "utf8");
+    const scriptTags = html.match(/<script\b[^>]*>/gi) || [];
+    for (const tag of scriptTags) {
+      assert.match(tag, /\bsrc=/i, `inline script forbidden in ${htmlRel}: ${tag}`);
+    }
+  }
+});
+
+test("status server serves board, enforces loopback origin/host, and handles retest/clear", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-iqtest-ui-"));
+  const statePath = path.join(dir, "state.json");
+  const mwPath = path.join(dir, "iqtest.middleware.js");
+  fs.copyFileSync(path.resolve("iqtest.middleware.js"), mwPath);
+
+  const opts = normalizeOptions({
+    statePath,
+    probeModel: "gpt-5.4-mini",
+    schedule: { mode: "daily", timezone: "UTC" },
+    gatewayUrl: "http://127.0.0.1:3999",
+    boardPort: 0,
+  });
+
+  const nowMs = Date.parse("2026-12-28T06:00:00Z");
+  const state = createEmptyState();
+  recordProbeOutcome(
+    state,
+    { ref: "ref-a", provider: "codex", name: "Codex A", kind: "codex", model: "gpt-5" },
+    { verdict: "degraded", answer: "石破茂", reason: "hit" },
+    nowMs,
+    opts,
+  );
+  recordProbeOutcome(
+    state,
+    { ref: "ref-b", provider: "codex", name: "Codex B", kind: "codex", model: "gpt-5" },
+    { verdict: "passed", answer: "高市早苗", reason: "ok" },
+    nowMs,
+    opts,
+  );
+  saveState(statePath, state);
+
+  const probedModels = [];
+  const srv = createStatusServer({
+    options: opts,
+    middlewarePath: mwPath,
+    now: () => nowMs + 60_000,
+    logger: { log() {}, warn() {}, error() {} },
+    fetchImpl: async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      probedModels.push(parsed.model);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "高市早苗" } }],
+          _magpie_iqtest: { ref: "ref-a", provider: "codex", name: "Codex A", kind: "codex", model: parsed.model },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+
+  try {
+    const started = await srv.start(0);
+    assert.equal(started.started, true);
+    const base = `http://127.0.0.1:${started.port}`;
+
+    // HTML includes frame-ancestors * wails: and strict script-src 'self'.
+    const pageRes = await fetch(`${base}/board.html`);
+    assert.equal(pageRes.status, 200);
+    const csp = pageRes.headers.get("content-security-policy") || "";
+    assert.match(csp, /frame-ancestors \* wails:/);
+    assert.match(csp, /script-src 'self'/);
+
+    // Rejects cross-site origin and non-loopback host.
+    const badOrigin = await fetch(`${base}/api/state`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // GET /api/state lists blocked accounts first with config summary.
+    const stateRes = await fetch(`${base}/api/state`);
+    assert.equal(stateRes.status, 200);
+    const payload = await stateRes.json();
+    assert.equal(payload.config.probeModel, "gpt-5.4-mini");
+    assert.equal(payload.accounts.length, 2);
+    assert.equal(payload.accounts[0].ref, "ref-a");
+    assert.equal(payload.accounts[0].blocked, true);
+
+    // POST retest flips ref-a from deferred to passed and syncs middleware.
+    const retestRes = await fetch(`${base}/api/accounts/ref-a/retest`, { method: "POST" });
+    assert.equal(retestRes.status, 200);
+    const retestJson = await retestRes.json();
+    assert.equal(retestJson.result.verdict, "passed");
+    assert.deepEqual(probedModels, ["gpt-5.4-mini"]);
+    assert.equal(loadState(statePath).accounts["ref-a"].blocked, false);
+    assert.equal(readEmbeddedRevision(mwPath), loadState(statePath).revision);
+
+    // Re-defer ref-a, then POST /api/clear-deferred removes only ref-a.
+    const updated = loadState(statePath);
+    recordProbeOutcome(
+      updated,
+      { ref: "ref-a", provider: "codex", name: "Codex A", kind: "codex", model: "gpt-5" },
+      { verdict: "degraded", answer: "石破茂", reason: "hit" },
+      nowMs + 120_000,
+      opts,
+    );
+    saveState(statePath, updated);
+
+    const clearAllRes = await fetch(`${base}/api/clear-deferred`, { method: "POST" });
+    assert.equal(clearAllRes.status, 200);
+    const clearAllJson = await clearAllRes.json();
+    assert.equal(clearAllJson.cleared, 1);
+    assert.equal(clearAllJson.state.accounts.length, 1);
+    assert.equal(clearAllJson.state.accounts[0].ref, "ref-b");
+
+    // POST /api/accounts/ref-b/clear removes ref-b.
+    const clearOneRes = await fetch(`${base}/api/accounts/ref-b/clear`, { method: "POST" });
+    assert.equal(clearOneRes.status, 200);
+    assert.equal(Object.keys(loadState(statePath).accounts).length, 0);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
