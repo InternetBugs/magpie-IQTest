@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { isTargetAccount, normalizeOptions, shouldInspectModel } from "./lib/config.js";
 import { evaluateAnswer, resolveMethod } from "./lib/methods.js";
-import { PROBE_FIELD, sendProbe } from "./lib/probe.js";
-import { getDateKey, isAccountDue } from "./lib/schedule.js";
+import { matchesProbeAccount, PROBE_FIELD, sendProbe } from "./lib/probe.js";
+import { computeNextWindow, getDateKey, isAccountDue } from "./lib/schedule.js";
 import {
   loadState,
   readEmbeddedRevision,
@@ -18,21 +18,20 @@ const DEFAULT_MIDDLEWARE_PATH = path.join(
   "iqtest.middleware.js",
 );
 
-const DISCOVERY_ERROR_BACKOFF_MS = 60_000;
+const DISCOVERY_INTERVAL_MS = 60_000;
 const MIN_PROBE_BUDGET_MS = 2500;
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function shouldRunDiscovery(state, nowMs, todayKey, options) {
-  if (!options.discoverNewAccounts) return false;
-  if (Object.keys(state.accounts || {}).length === 0) return true;
-  if (options.schedule.mode === "interval") {
-    const intervalMs = options.schedule.intervalMinutes * 60_000;
-    return nowMs - (Number(state.lastDiscoveryAtMs) || 0) >= intervalMs;
+function discoveryFailure(nowMs, options) {
+  const retryAtMs = nowMs + options.retryAfterMinutes * 60_000;
+  if (options.onProbeError === "defer") {
+    const window = computeNextWindow(nowMs, options.schedule, "deferred");
+    return { retryAtMs: Math.max(retryAtMs, window.nextCheckAtMs), allow: false };
   }
-  return state.lastDiscoveryDate !== todayKey;
+  return { retryAtMs, allow: options.onProbeError === "allow" };
 }
 
 function listDueKnownRefs(state, nowMs, options) {
@@ -50,18 +49,6 @@ function listDueKnownRefs(state, nowMs, options) {
   return [...deferred, ...other];
 }
 
-function collectSkipRefs(state, nowMs, options, extraExcluded = []) {
-  const set = new Set(extraExcluded);
-  for (const [ref, entry] of Object.entries(state.accounts || {})) {
-    if (!entry || typeof entry !== "object") continue;
-    if (entry.status === "passed" && !isAccountDue(entry, nowMs, options.schedule)) {
-      set.add(ref);
-    } else if (entry.retryAfterMs && nowMs < Number(entry.retryAfterMs)) {
-      set.add(ref);
-    }
-  }
-  return Array.from(set);
-}
 
 function markAccountBackoff(state, ref, nowMs, retryAfterMinutes, reason) {
   const entry = state.accounts[ref];
@@ -79,9 +66,8 @@ export function createHooks(deps = {}) {
   const sleep = deps.sleep || defaultSleep;
   const logger = deps.logger || console;
 
-  let inFlight = null;
-  let lastDiscoveryErrorAtMs = 0;
-  let warnedNoMiddleware = false;
+  const inFlight = new Map();
+  const lastScan = new Map();
 
   async function runProbeCycle(options, probeModel, signal) {
     const startMs = now();
@@ -103,9 +89,12 @@ export function createHooks(deps = {}) {
     let stateChanged = false;
 
     const dueKnownRefs = listDueKnownRefs(state, startMs, options);
-    const discoveryAllowed =
-      shouldRunDiscovery(state, startMs, todayKey, options) &&
-      startMs - lastDiscoveryErrorAtMs >= DISCOVERY_ERROR_BACKOFF_MS;
+    const previousScan = lastScan.get(probeModel);
+    const previousFailure = state.discoveryErrors[probeModel];
+    const discoveryAllowed = options.discoverNewAccounts &&
+      !(previousFailure?.retryAtMs > startMs) &&
+      (!previousScan || previousScan.date !== todayKey ||
+        previousScan.revision !== state.revision || startMs - previousScan.at >= DISCOVERY_INTERVAL_MS);
 
     if (dueKnownRefs.length === 0 && !discoveryAllowed) {
       if (middlewareChanged && options.syncSettleMs > 0) {
@@ -147,15 +136,13 @@ export function createHooks(deps = {}) {
         continue;
       }
 
-      if (res.rejectedMarker) {
-        if (!warnedNoMiddleware) {
-          warnedNoMiddleware = true;
-          logger.warn?.(
-            "[magpie-iqtest] gateway rejected probe marker; ensure iqtest.middleware.js is enabled",
-          );
-        }
-        lastDiscoveryErrorAtMs = checkedAtMs;
-        break;
+      const needsIdentity = res.ok || res.accountMeta;
+      if (res.rejectedMarker || (needsIdentity && !matchesProbeAccount(res.accountMeta, options, ref))) {
+        logger.warn?.(`[magpie-iqtest] gateway did not confirm requested account ${ref.slice(0, 8)}`);
+        markAccountBackoff(state, ref, checkedAtMs, options.retryAfterMinutes, "unconfirmed probe account");
+        stateChanged = true;
+        probedRefs.push(ref);
+        continue;
       }
 
       if (!res.ok) {
@@ -172,17 +159,6 @@ export function createHooks(deps = {}) {
         continue;
       }
 
-      if (!res.accountMeta || !res.accountMeta.ref) {
-        if (!warnedNoMiddleware) {
-          warnedNoMiddleware = true;
-          logger.warn?.(
-            "[magpie-iqtest] probe reply missing account metadata; middleware may be disabled or bypassed",
-          );
-        }
-        lastDiscoveryErrorAtMs = checkedAtMs;
-        break;
-      }
-
       const evalResult = evaluateAnswer(res.text, method);
       recordProbeOutcome(state, res.accountMeta, evalResult, checkedAtMs, options);
       stateChanged = true;
@@ -192,67 +168,46 @@ export function createHooks(deps = {}) {
       logger.log?.(`[magpie-iqtest] ${tag} -> ${status} (${evalResult.reason})`);
     }
 
-    // Phase 2: discover and probe any previously unseen target accounts.
-    if (discoveryAllowed && probesRun < options.maxProbesPerRequest) {
-      let allDiscovered = false;
+    // Known accounts are handled exclusively by phase 1, including deferred ones.
+    let completed = false;
+    if (discoveryAllowed) {
+      delete state.discoveryErrors[probeModel];
+      if (previousFailure) stateChanged = true;
       while (probesRun < options.maxProbesPerRequest) {
-        if (signal?.aborted) break;
-        if (deadlineMs - now() < MIN_PROBE_BUDGET_MS) break;
-
-        const excludeRefs = collectSkipRefs(state, now(), options, probedRefs);
-        const nonce = crypto.randomUUID();
+        if (signal?.aborted || deadlineMs - now() < MIN_PROBE_BUDGET_MS) break;
         const res = await sendProbe({
           options,
           model: probeModel,
           prompt: method.prompt,
-          nonce,
+          nonce: crypto.randomUUID(),
           targetRef: "any-due",
-          excludeRefs,
+          excludeRefs: Object.keys(state.accounts),
           timeoutMs: deadlineMs - now() - options.syncSettleMs,
           signal,
           fetchImpl,
         });
         probesRun += 1;
         const checkedAtMs = now();
-
         if (res.noCandidates) {
-          allDiscovered = true;
-          break;
-        }
-
-        if (res.rejectedMarker || (res.ok && (!res.accountMeta || !res.accountMeta.ref))) {
-          if (!warnedNoMiddleware) {
-            warnedNoMiddleware = true;
-            logger.warn?.(
-              "[magpie-iqtest] middleware did not intercept probe; skipping account-level gating",
-            );
+          completed = true;
+          if (state.lastDiscoveryDate !== todayKey || stateChanged) {
+            state.lastDiscoveryDate = todayKey;
+            state.lastDiscoveryAtMs = checkedAtMs;
+            stateChanged = true;
           }
-          allDiscovered = true;
-          lastDiscoveryErrorAtMs = checkedAtMs;
           break;
         }
-
-        if (!res.ok) {
-          lastDiscoveryErrorAtMs = checkedAtMs;
-          logger.warn?.(`[magpie-iqtest] discovery probe failed: ${res.error}`);
+        if (!matchesProbeAccount(res.accountMeta, options) || Object.hasOwn(state.accounts, res.accountMeta.ref)) {
+          // With no confirmed identity the policy only applies to unknown accounts on this route.
+          state.discoveryErrors[probeModel] = discoveryFailure(checkedAtMs, options);
+          stateChanged = true;
+          logger.warn?.(`[magpie-iqtest] discovery failed: ${res.error || "unconfirmed probe account"}`);
           break;
         }
-
-        const evalResult = evaluateAnswer(res.text, method);
-        recordProbeOutcome(state, res.accountMeta, evalResult, checkedAtMs, options);
+        const result = res.ok ? evaluateAnswer(res.text, method) : { verdict: "error", reason: res.error };
+        recordProbeOutcome(state, res.accountMeta, result, checkedAtMs, options);
         stateChanged = true;
         probedRefs.push(res.accountMeta.ref);
-        const tag = res.accountMeta.ref.slice(0, 8);
-        const status = state.accounts[res.accountMeta.ref]?.status;
-        logger.log?.(`[magpie-iqtest] discovered ${tag} -> ${status} (${evalResult.reason})`);
-      }
-
-      if (allDiscovered) {
-        state.lastDiscoveryDate = todayKey;
-        state.lastDiscoveryAtMs = now();
-        state.revision = (Number(state.revision) || 0) + 1;
-        state.updatedAt = new Date(state.lastDiscoveryAtMs).toISOString();
-        stateChanged = true;
       }
     }
 
@@ -264,7 +219,17 @@ export function createHooks(deps = {}) {
           latest.accounts[ref] = state.accounts[ref];
           changed = true;
         }
-        if (state.lastDiscoveryAtMs !== original.lastDiscoveryAtMs && latest.revision === original.revision) {
+        const failure = state.discoveryErrors[probeModel];
+        if (!isDeepStrictEqual(failure, previousFailure) &&
+            isDeepStrictEqual(latest.discoveryErrors[probeModel], previousFailure)) {
+          if (failure) latest.discoveryErrors[probeModel] = failure;
+          else delete latest.discoveryErrors[probeModel];
+          for (const [model, entry] of Object.entries(latest.discoveryErrors)) {
+            if (entry.retryAtMs <= startMs) delete latest.discoveryErrors[model];
+          }
+          changed = true;
+        }
+        if (completed && latest.revision === original.revision) {
           latest.lastDiscoveryAtMs = state.lastDiscoveryAtMs;
           latest.lastDiscoveryDate = state.lastDiscoveryDate;
           changed = true;
@@ -272,6 +237,13 @@ export function createHooks(deps = {}) {
         return changed;
       }, now);
       middlewareChanged ||= saved.middlewareChanged;
+      state = saved.state;
+    }
+    if (completed) {
+      for (const [model, scan] of lastScan) {
+        if (startMs - scan.at >= DISCOVERY_INTERVAL_MS) lastScan.delete(model);
+      }
+      lastScan.set(probeModel, { at: now(), date: todayKey, revision: state.revision });
     }
 
     if (middlewareChanged && options.syncSettleMs > 0) {
@@ -299,14 +271,12 @@ export function createHooks(deps = {}) {
     const probeModel = options.probeModel || model;
     if (!probeModel) return undefined;
 
-    if (!inFlight) {
-      inFlight = runProbeCycle(options, probeModel, ctx?.signal).finally(() => {
-        inFlight = null;
-      });
+    if (!inFlight.has(probeModel)) {
+      const cycle = runProbeCycle(options, probeModel, ctx?.signal).finally(() => inFlight.delete(probeModel));
+      inFlight.set(probeModel, cycle);
     }
-
     try {
-      await inFlight;
+      await inFlight.get(probeModel);
     } catch (err) {
       logger.error?.(`[magpie-iqtest] ${err.message}`);
       // Only synchronous middleware can reject a request in Magpie.

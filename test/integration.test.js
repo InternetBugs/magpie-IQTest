@@ -16,15 +16,16 @@ async function loadMiddlewareFresh(mwPath, tag) {
  * Simulates Magpie's serveAgent pipeline:
  * hooks.onRequest -> middleware.onRequest -> middleware.onAccount loop -> upstream -> middleware.onResponse
  */
-function createFakeGateway({ mwPath, accounts, replies, options, hooks }) {
+function createFakeGateway({ mwPath, accounts, replies, options, hooks, probes = [] }) {
   let version = 0;
 
   async function serve(incomingBody, isUserRequest = false) {
     let body = structuredClone(incomingBody);
-    await hooks.onRequest(body, {
+    const updated = await hooks.onRequest(body, {
       model: body.model,
       options,
     });
+    if (updated) body = updated;
 
     const mw = await loadMiddlewareFresh(mwPath, `${++version}-${Date.now()}`);
     const ctx = {
@@ -51,13 +52,14 @@ function createFakeGateway({ mwPath, accounts, replies, options, hooks }) {
       break;
     }
 
+    if (!isUserRequest && chosen) probes.push(chosen.ref);
     if (!chosen) {
       return new Response(`none of ${body.model}'s models is ready`, { status: 404 });
     }
 
     const answer = replies[chosen.ref];
-    if (answer instanceof Response) {
-      return answer;
+    if (!isUserRequest && answer instanceof Response) {
+      return answer.clone();
     }
     let reply = {
       id: "chatcmpl-test",
@@ -75,6 +77,79 @@ function createFakeGateway({ mwPath, accounts, replies, options, hooks }) {
 
   return { serve };
 }
+
+function setupPool(t, replies, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iqtest-pool-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mwPath = path.join(dir, "mw.mjs");
+  fs.copyFileSync(path.resolve("iqtest.middleware.js"), mwPath);
+  const statePath = path.join(dir, "state.json");
+  const options = { statePath, syncSettleMs: 0, ...extra };
+  const accounts = Object.keys(replies).map((ref) => ({ ref, kind: "codex" }));
+  const probes = [];
+  let time = Date.now();
+  const hooks = createHooks({
+    middlewarePath: mwPath,
+    now: () => time,
+    logger: { log() {}, warn() {} },
+    fetchImpl: (_, init) => gateway.serve(JSON.parse(init.body)),
+  });
+  const gateway = createFakeGateway({ mwPath, accounts, replies, options, hooks, probes });
+  return {
+    accounts, probes, read: () => loadState(statePath),
+    request(model = "gpt-5", advance = 0) {
+      time += advance;
+      return gateway.serve({ model }, true);
+    },
+  };
+}
+
+test("discovery advances past deferred accounts and never serves an untested fourth account", async (t) => {
+  const replies = { A: "石破茂", B: "石破茂", C: "石破茂", D: "高市早苗" };
+  const pool = setupPool(t, replies);
+  assert.equal((await pool.request()).status, 404);
+  assert.deepEqual(pool.probes, ["A", "B", "C"]);
+  replies.A = "高市早苗";
+  const result = await (await pool.request()).json();
+  assert.equal(result.choices[0].message.content, "user:D");
+  assert.deepEqual(pool.probes, ["A", "B", "C", "D"]);
+  assert.equal(pool.read().accounts.A.consecutiveDegraded, 1);
+  assert.equal(pool.read().accounts.A.blocked, true);
+});
+
+test("discovery ignores other providers and rescans new routes and same-day additions", async (t) => {
+  const replies = { A: "高市早苗", X: "高市早苗" };
+  const pool = setupPool(t, replies);
+  pool.accounts.unshift({ ...pool.accounts.pop(), kind: "other" });
+  await pool.request();
+  assert.deepEqual(pool.probes, ["A"]);
+  pool.accounts.unshift({ ref: "B", kind: "codex" });
+  replies.B = "石破茂";
+  await pool.request("gpt-5-mini");
+  assert.equal(pool.read().accounts.B.blocked, true);
+  pool.accounts.unshift({ ref: "C", kind: "codex" });
+  replies.C = "高市早苗";
+  await pool.request("gpt-5-mini", 61_000);
+  assert.deepEqual(pool.probes, ["A", "B", "C"]);
+});
+
+test("unattributed discovery failures respect allow, skip and defer with route-specific retry", async (t) => {
+  for (const policy of ["allow", "skip", "defer"]) {
+    const replies = { A: new Response("busy", { status: 500 }) };
+    const pool = setupPool(t, replies, {
+      onProbeError: policy,
+      schedule: { mode: "interval", deferMinutes: 60 },
+    });
+    assert.equal((await pool.request()).status, policy === "allow" ? 200 : 404);
+    replies.A = "高市早苗";
+    await pool.request("gpt-5", 61_000);
+    assert.deepEqual(pool.probes, ["A"]);
+    await pool.request("gpt-5", 5 * 60_000);
+    assert.equal(pool.probes.length, policy === "defer" ? 1 : 2);
+    if (policy === "defer") await pool.request("gpt-5-mini");
+    assert.equal(pool.read().accounts.A.status, "passed");
+  }
+});
 
 test("full multi-day lifecycle across two Codex accounts", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-iqtest-e2e-"));

@@ -48,6 +48,17 @@ function reply(ref, text) {
   return Response.json({ output_text: text, _magpie_iqtest: { ref, kind: "codex" } });
 }
 
+test("manual and automatic retests discard missing or mismatched account identity", async (t) => {
+  let identity;
+  const { post, read, auto } = await setupRetests(t, () => reply(identity, "石破茂"));
+  assert.equal((await post("A")).status, 502);
+  identity = "B";
+  assert.equal((await post("A")).status, 502);
+  await auto();
+  assert.equal(read().accounts.B.status, "passed");
+  assert.equal(read().accounts.A.status, "passed");
+});
+
 test("concurrent retests merge other accounts and discard stale results after clear", async (t) => {
   let release, started;
   const ready = new Promise((resolve) => { started = resolve; });

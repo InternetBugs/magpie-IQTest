@@ -62,6 +62,22 @@ function getAccountState(ref) {
   return entry && typeof entry === "object" ? entry : null;
 }
 
+// Keep the unknown-account gate scoped to requests that trigger the async hook.
+function shouldInspectModel(model, options) {
+  if (!model) return false;
+  const targets = normalizeStringList(options.targetModels);
+  for (let i = 0; i < targets.length; i++) {
+    if (targets[i].toLowerCase() === model.toLowerCase()) return true;
+  }
+  const fallback = /(?:^|\/)(?:gpt|o[134](?:-|$)|chatgpt|codex)/i;
+  const pattern = typeof options.modelPattern === "string" && options.modelPattern.trim();
+  try {
+    return pattern ? new RegExp(pattern, "i").test(model) : fallback.test(model);
+  } catch {
+    return fallback.test(model);
+  }
+}
+
 function containsRef(list, ref) {
   if (!Array.isArray(list)) return false;
   for (let i = 0; i < list.length; i++) {
@@ -76,7 +92,10 @@ export function onRequest(body, ctx) {
     ctx.reject(503, "IQTest account state is unavailable. Please retry.");
     return undefined;
   }
-  if (!hasOwn(body, PROBE_FIELD)) return undefined;
+  if (!hasOwn(body, PROBE_FIELD)) {
+    if (ctx && ctx.state) ctx.state.iqtestModel = ctx.model || body.model;
+    return undefined;
+  }
 
   const marker = body[PROBE_FIELD];
   if (marker && typeof marker === "object" && ctx && ctx.state) {
@@ -102,10 +121,9 @@ export function onAccount(account, ctx) {
   const options = ctx && ctx.options ? ctx.options : {};
   if (options.enabled === false) return undefined;
   if (!account || typeof account !== "object" || !account.ref) return undefined;
-  if (!isTargetAccount(account, options)) return undefined;
-
-  const entry = getAccountState(account.ref);
   const probe = ctx && ctx.state ? ctx.state.iqtestProbe : null;
+  if (!isTargetAccount(account, options)) return probe ? { skip: true } : undefined;
+  const entry = getAccountState(account.ref);
 
   if (probe) {
     if (containsRef(probe.excludeRefs, account.ref)) {
@@ -116,7 +134,7 @@ export function onAccount(account, ctx) {
     }
     const nowMs = Date.now();
     if (entry) {
-      if (entry.status === "passed" && nowMs < Number(entry.nextCheckAtMs || 0)) {
+      if (entry.status !== "error" && nowMs < Number(entry.nextCheckAtMs || 0)) {
         return { skip: true };
       }
       if (entry.retryAfterMs && nowMs < Number(entry.retryAfterMs)) {
@@ -128,6 +146,14 @@ export function onAccount(account, ctx) {
 
   if (entry && entry.blocked === true) {
     return { skip: true };
+  }
+  if (!entry && options.discoverNewAccounts !== false) {
+    const model = String((ctx.state && ctx.state.iqtestModel) || ctx.model || account.model || "").trim();
+    if (shouldInspectModel(model, options)) {
+      const route = String(options.probeModel || "").trim() || model;
+      const failure = EMBEDDED_STATE.discoveryErrors && EMBEDDED_STATE.discoveryErrors[route];
+      if (!failure || !failure.allow || Date.now() >= failure.retryAtMs) return { skip: true };
+    }
   }
   return undefined;
 }
