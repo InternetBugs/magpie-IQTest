@@ -40,6 +40,13 @@ magpie plugin add github:<owner>/magpie-IQTest
 
 > 提示：插件运行时会把状态快照同步写入 `iqtest.middleware.js` 中的 `// __MAGPIE_IQTEST_STATE_BEGIN__` … `// __MAGPIE_IQTEST_STATE_END__` 区域。如果直接把开发仓库路径添加到 Magpie，运行后会改动该文件；建议安装副本或通过 git/npm 安装。
 
+## 界面
+
+插件现在自带两块原生风格界面：
+
+1. **Settings 表单面板**（`magpie.panels`，位于 `Settings › Plugins` 标签页，源码在 `ui/settings.html`）：可直接开关插件、切换每天/间隔模式、设置时区、自由填写测试模型 `probeModel`、配置目标账号类型 `codex` 或自定义题目/关键词、调整探针报错策略和高级选项。
+2. **账号状态看板**（`magpie.page` + 本地回环服务 `service.js`，源码在 `page/`）：在侧边栏 Plugins 分组多出「降智检测」页面，查看每个账号的今日状态、最近回答摘要、下次重测时间，并支持「立即重测」「解除延后」和「清空延后记录」（默认监听 `127.0.0.1:3527`，可通过 `boardPort` 修改，支持桌面端与 `magpie web` 反向代理）。
+
 ## 常用配置
 
 通过 `magpie plugin options magpie-iqtest '<json>'` 修改（或直接在 Magpie 的 Plugins 页面编辑）：
@@ -97,6 +104,7 @@ magpie plugin add github:<owner>/magpie-IQTest
 - `statePath`：状态文件路径，默认保存在 Magpie 配置目录下（Windows 为 `%APPDATA%\magpie\magpie-iqtest-state.json`，其他系统为 `$XDG_CONFIG_HOME/magpie/magpie-iqtest-state.json` 或 `~/.config/magpie/magpie-iqtest-state.json`）。
 - `probeModel`：测试时使用的模型 ID（可自由填写，如 `"gpt-5.4"` 或 `"codex/gpt-5.3-codex"`）；留空则沿用当前请求的模型。
 - `targetKinds`：目标账号类型，默认为 `["codex"]`。
+- `boardPort`：账号状态看板的本地监听端口（仅绑定 `127.0.0.1`），默认 `3527`。
 - `targetProviders` / `targetModels`：除了默认的 `codex` 订阅账号和 GPT 模型正则外，可按需追加自定义 provider ID 或模型别名/路由组名。
 - `onProbeError`：探针出错（超时/429/5xx）时对原本正常账号的处理策略，可选 `"allow"`（默认）、`"skip"` 或 `"defer"`。
 
@@ -108,7 +116,10 @@ npm test
 
 ## 目录结构
 
-- `package.json`：Magpie 插件清单（同时声明 `magpie.middleware` 和 `magpie.hooks`，无 `main`/`exports`）。
+- `package.json`：Magpie 插件清单（声明 `main` 看板服务、`magpie.middleware`、`magpie.hooks`、`magpie.panels` 与 `magpie.page`）。
+- `service.js`：OpenCode 兼容宿主入口，启动仅监听本机回环的状态看板服务。
+- `ui/`：`Settings › Plugins` 表单配置面板（外部脚本 + `--magpie-*` 主题变量，符合沙盒 CSP）。
+- `page/`：账号状态看板引导页与界面页面（桌面直连与 `magpie web` 代理双兼容）。
 - `iqtest.middleware.js`：自包含的 `moejs` 网关中间件。
 - `iqtest.hooks.js`：Bun 异步请求钩子与探针调度入口。
 - `lib/config.js`：选项规范化与目标账号/模型匹配。
@@ -116,4 +127,5 @@ npm test
 - `lib/methods.js`：可扩展检测方法注册表及“日本首相法”判定逻辑。
 - `lib/state.js`：持久化状态机、原子写入与中间件快照同步。
 - `lib/probe.js`：探针请求构造、多协议响应解析（含 SSE 回退）与网关调用。
-- `test/`：单元测试与多账号跨天端到端模拟测试。
+- `lib/status-server.js`：状态看板回环 HTTP 接口（校验 `Host`/`Origin`，提供重测与清除延后）。
+- `test/`：单元测试、状态服务测试与多账号跨天端到端模拟测试。
