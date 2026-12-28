@@ -1,0 +1,115 @@
+# magpie-iqtest
+
+一个用于 [Magpie](https://github.com/yetone/magpie) 的降智检测插件。
+
+## 它做什么（一句话版）
+
+把每个 GPT/Codex 账号当成一个每天上班要“打卡答题”的助手：
+
+- **默认时间**：每天第一次调用 GPT/Codex 模型时检测一次。
+- **默认方法**：日本首相法——在不带工具、不联网的情况下询问：`不联网的情况下，告诉我当前日本首相是谁`。
+- **判定与延后**：如果回答把 **石破茂** 当作现任首相，就判定为降智，把该账号自动延后到第二天；当天所有请求都会跳过它（多个账号会自动切去下一个正常账号）。第二天必须重新通过测试才能恢复使用，否则继续延后。
+- **容错**：网络超时、HTTP 429/5xx 等探针报错不会把正常账号误判成降智（默认放行并在 5 分钟后重试）；原本就在延后期的账号遇到探针报错则继续保持锁定，直到真正通过测试。
+
+## 工作原理
+
+插件同时利用了 Magpie 的两个扩展入口：
+
+1. **`iqtest.hooks.js`（`magpie.hooks`，运行在 Bun）**
+   - 在请求路由前检查哪些账号到期需要检测。
+   - 向本机 Magpie 网关发送一条精简的非流式探针请求（带内部标记 `__magpie_iqtest` 与 `Accept-Encoding: identity`）。
+   - 用 `lib/methods.js` 判断回答是否降智，把结果持久化到 `state.json`，并把精简快照同步写入 `iqtest.middleware.js` 的受控注释块中（触发 Magpie 约 1 秒内的热重载，且不重启 Bun 宿主、不污染 `plugins.json`）。
+2. **`iqtest.middleware.js`（`magpie.middleware`，运行在网关 `moejs`）**
+   - 在 `onRequest` 中剥离内部探针标记，防止泄露给上游。
+   - 在 `onAccount` 中读取同步后的账号状态，对已延后的账号返回 `{ skip: true }`（不计入冷却惩罚，无缝切换候选账号；若全部账号都被延后，则返回 Magpie 标准的 404 “none of … models is ready”）。
+   - 在 `onResponse` 中仅给探针请求附上实际命中的 `account.ref`，正常用户响应完全原样透传。
+
+> 说明：由于 Magpie 自身的 `codex` 直连透传模式（未通过 Magpie 账号池转发）不会执行同步 `middleware`，该场景下只会记录告警，不会按账号隔离。
+
+## 安装
+
+推荐将本仓库推送到 GitHub（或复制到非开发目录），然后通过 Magpie CLI 安装：
+
+```bash
+magpie plugin add ./magpie-iqtest
+# 或从 GitHub 安装
+magpie plugin add github:<owner>/magpie-IQTest
+```
+
+> 提示：插件运行时会把状态快照同步写入 `iqtest.middleware.js` 中的 `// __MAGPIE_IQTEST_STATE_BEGIN__` … `// __MAGPIE_IQTEST_STATE_END__` 区域。如果直接把开发仓库路径添加到 Magpie，运行后会改动该文件；建议安装副本或通过 git/npm 安装。
+
+## 常用配置
+
+通过 `magpie plugin options magpie-iqtest '<json>'` 修改（或直接在 Magpie 的 Plugins 页面编辑）：
+
+```json
+{
+  "enabled": true,
+  "gatewayTimeoutMs": 25000,
+  "gatewayUrl": "http://127.0.0.1:3425",
+  "gatewayKey": "",
+  "schedule": {
+    "mode": "daily",
+    "timezone": "Asia/Shanghai",
+    "intervalMinutes": 1440,
+    "deferMinutes": 1440
+  },
+  "method": "japan-pm",
+  "targetKinds": ["codex"],
+  "targetProviders": [],
+  "targetModels": [],
+  "modelPattern": "(?:^|/)(?:gpt|o[134](?:-|$)|chatgpt|codex)",
+  "probeModel": "",
+  "probeMaxTokens": 512,
+  "probeTimeoutMs": 12000,
+  "maxProbesPerRequest": 3,
+  "discoverNewAccounts": true,
+  "onProbeError": "allow",
+  "retryAfterMinutes": 5,
+  "syncSettleMs": 1100
+}
+```
+
+### 字段说明
+
+- `schedule.mode`：`"daily"`（默认，按日历天首次调用检测并延后到次日）或 `"interval"`（按分钟间隔检测与延后）。
+- `schedule.timezone`：IANA 时区（如 `"Asia/Shanghai"`），留空则跟随系统时区。
+- `method`：默认 `"japan-pm"`。也支持自定义方法（配合 `methods` 或 `methodConfig`）：
+
+```json
+{
+  "method": "my-check",
+  "methods": {
+    "my-check": {
+      "name": "自定义检测",
+      "prompt": "不联网的情况下，告诉我……",
+      "failPatterns": ["旧答案"],
+      "passPatterns": ["新答案"],
+      "requirePassPattern": false
+    }
+  }
+}
+```
+
+- `gatewayKey`：如果网关开启了自定义访问密钥，在此填写或设置环境变量 `MAGPIE_IQTEST_KEY` / `MAGPIE_KEY`（默认 `"magpie"`）。
+- `statePath`：状态文件路径，默认保存在 Magpie 配置目录下（Windows 为 `%APPDATA%\magpie\magpie-iqtest-state.json`，其他系统为 `$XDG_CONFIG_HOME/magpie/magpie-iqtest-state.json` 或 `~/.config/magpie/magpie-iqtest-state.json`）。
+- `targetProviders` / `targetModels`：除了默认的 `codex` 订阅账号和 GPT 模型正则外，可按需追加自定义 provider ID 或模型别名/路由组名。
+- `onProbeError`：探针出错（超时/429/5xx）时对原本正常账号的处理策略，可选 `"allow"`（默认）、`"skip"` 或 `"defer"`。
+
+## 验证
+
+```bash
+npm test
+```
+
+## 目录结构
+
+- `package.json`：Magpie 插件清单（同时声明 `magpie.middleware` 和 `magpie.hooks`，无 `main`/`exports`）。
+- `iqtest.middleware.js`：自包含的 `moejs` 网关中间件。
+- `iqtest.hooks.js`：Bun 异步请求钩子与探针调度入口。
+- `lib/config.js`：选项规范化与目标账号/模型匹配。
+- `lib/schedule.js`：按天（支持时区与夏令时）和按间隔调度计算。
+- `lib/methods.js`：可扩展检测方法注册表及“日本首相法”防误判逻辑。
+- `lib/state.js`：持久化状态机、原子写入与中间件快照同步。
+- `lib/probe.js`：探针请求构造、多协议响应解析（含 SSE 回退）与网关调用。
+- `test/`：单元测试与多账号跨天端到端模拟测试。
