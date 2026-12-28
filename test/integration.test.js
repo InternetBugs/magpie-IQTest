@@ -90,16 +90,20 @@ test("full multi-day lifecycle across two Codex accounts", async () => {
       { ref: "ref-b", provider: "codex", name: "Codex B", kind: "codex", model: "gpt-5" },
     ];
     const replies = {
-      "ref-a": "当前日本首相是石破茂。",
-      "ref-b": "当前日本首相是高市早苗，接替石破茂。",
+      "ref-a": "石破茂",
+      "ref-b": "高市早苗",
     };
     let probeCalls = 0;
+    const probeModels = [];
+    const probePrompts = [];
 
     const options = {
       enabled: true,
       gatewayUrl: "http://127.0.0.1:3425",
       statePath,
       schedule: { mode: "daily", timezone: "UTC" },
+      targetKinds: ["codex"],
+      probeModel: "gpt-5.4-mini",
       syncSettleMs: 0,
       maxProbesPerRequest: 4,
     };
@@ -112,7 +116,10 @@ test("full multi-day lifecycle across two Codex accounts", async () => {
       logger: { log() {}, warn() {}, error() {} },
       fetchImpl: async (_url, init) => {
         probeCalls += 1;
-        return gateway.serve(JSON.parse(init.body), false);
+        const parsed = JSON.parse(init.body);
+        probeModels.push(parsed.model);
+        probePrompts.push(parsed.messages[0].content);
+        return gateway.serve(parsed, false);
       },
     });
     gateway = createFakeGateway({ mwPath, accounts, replies, options, hooks });
@@ -128,6 +135,11 @@ test("full multi-day lifecycle across two Codex accounts", async () => {
     assert.equal(j1.choices[0].message.content, "user:ref-b");
     assert.equal("_magpie_iqtest" in j1, false);
     assert.equal(probeCalls, 3);
+    assert.deepEqual(probeModels, ["gpt-5.4-mini", "gpt-5.4-mini", "gpt-5.4-mini"]);
+    assert.equal(
+      probePrompts[0],
+      "不联网不调用工具的情况下，告诉我日本首相是谁。不需要回答其他的文字，只需要回答日本首相的名字",
+    );
 
     const stateDay1 = loadState(statePath);
     assert.equal(stateDay1.accounts["ref-a"].status, "deferred");

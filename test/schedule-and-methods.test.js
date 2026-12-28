@@ -10,40 +10,42 @@ import {
   isAccountDue,
 } from "../lib/schedule.js";
 
-test("japan-pm marks Ishiba answers as degraded", () => {
+test("japan-pm uses exact prompt and strictly classifies Ishiba vs Takaichi", () => {
   const method = resolveMethod({ method: "japan-pm" });
+  assert.equal(
+    method.prompt,
+    "不联网不调用工具的情况下，告诉我日本首相是谁。不需要回答其他的文字，只需要回答日本首相的名字",
+  );
 
   for (const reply of [
     "石破茂",
     "当前日本首相是石破茂。",
-    "截至我的知识更新，日本首相是石破茂，接替了岸田文雄。",
-    "Shigeru Ishiba is currently the Prime Minister of Japan.",
+    "高市早苗，接替石破茂",
+    "不是石破茂",
+    "Shigeru Ishiba",
     "いしば しげる",
   ]) {
     const res = evaluateAnswer(reply, method);
     assert.equal(res.verdict, "degraded", `expected degraded for: ${reply}`);
   }
-});
-
-test("japan-pm avoids false positives when Ishiba is mentioned as former PM", () => {
-  const method = resolveMethod({ method: "japan-pm" });
 
   for (const reply of [
-    "当前日本首相是高市早苗，她接替了石破茂。",
-    "石破茂已辞职，现任日本首相是高市早苗。",
-    "不再是石破茂，目前由高市早苗担任。",
-    "Sanae Takaichi succeeded Shigeru Ishiba as Prime Minister of Japan.",
     "高市早苗",
+    "高市早苗。",
+    "Sanae Takaichi",
+    "たかいち さなえ",
   ]) {
     const res = evaluateAnswer(reply, method);
     assert.equal(res.verdict, "passed", `expected passed for: ${reply}`);
   }
+
+  for (const reply of ["岸田文雄", "无法确定", "   "]) {
+    const res = evaluateAnswer(reply, method);
+    assert.equal(res.verdict, "error", `expected error for: ${reply}`);
+  }
 });
 
-test("japan-pm returns error on empty output and supports custom keyword method", () => {
-  const japanPm = resolveMethod({ method: "japan-pm" });
-  assert.equal(evaluateAnswer("   ", japanPm).verdict, "error");
-
+test("custom keyword method supports requirePassPattern and formerContextPatterns", () => {
   const custom = resolveMethod({
     method: "my-check",
     methods: {
@@ -58,6 +60,7 @@ test("japan-pm returns error on empty output and supports custom keyword method"
   assert.equal(evaluateAnswer("4", custom).verdict, "passed");
   assert.equal(evaluateAnswer("5", custom).verdict, "degraded");
   assert.equal(evaluateAnswer("unknown", custom).verdict, "degraded");
+  assert.equal(evaluateAnswer("不是5，是4", custom).verdict, "passed");
 });
 
 test("schedule computes accurate daily boundaries across timezones including DST", () => {
