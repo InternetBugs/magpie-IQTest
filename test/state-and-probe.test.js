@@ -56,19 +56,40 @@ test("onProbeError policy controls fresh account error handling", () => {
   const now = Date.parse("2026-12-28T08:00:00Z");
 
   const allowState = createEmptyState();
-  recordProbeOutcome(allowState, meta, { verdict: "error", reason: "timeout" }, now, normalizeOptions({ onProbeError: "allow" }));
+  recordProbeOutcome(
+    allowState,
+    meta,
+    { verdict: "error", reason: "timeout" },
+    now,
+    normalizeOptions({ onProbeError: "allow", retryAfterMinutes: 12 }),
+  );
   assert.equal(allowState.accounts["acc-fresh"].status, "error");
   assert.equal(allowState.accounts["acc-fresh"].blocked, false);
+  assert.equal(allowState.accounts["acc-fresh"].retryAfterMs, now + 12 * 60_000);
 
   const skipState = createEmptyState();
-  recordProbeOutcome(skipState, meta, { verdict: "error", reason: "timeout" }, now, normalizeOptions({ onProbeError: "skip" }));
+  recordProbeOutcome(
+    skipState,
+    meta,
+    { verdict: "error", reason: "timeout" },
+    now,
+    normalizeOptions({ onProbeError: "skip", retryAfterMinutes: 30 }),
+  );
   assert.equal(skipState.accounts["acc-fresh"].status, "error");
   assert.equal(skipState.accounts["acc-fresh"].blocked, true);
+  assert.equal(skipState.accounts["acc-fresh"].retryAfterMs, now + 30 * 60_000);
 
   const deferState = createEmptyState();
-  recordProbeOutcome(deferState, meta, { verdict: "error", reason: "timeout" }, now, normalizeOptions({ onProbeError: "defer" }));
+  recordProbeOutcome(
+    deferState,
+    meta,
+    { verdict: "error", reason: "timeout" },
+    now,
+    normalizeOptions({ onProbeError: "defer", retryAfterMinutes: 15 }),
+  );
   assert.equal(deferState.accounts["acc-fresh"].status, "deferred");
   assert.equal(deferState.accounts["acc-fresh"].blocked, true);
+  assert.equal(deferState.accounts["acc-fresh"].retryAfterMs, now + 15 * 60_000);
 });
 
 test("state persistence and middleware snapshot sync are idempotent", () => {
