@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="iqtest-token" content="__IQTEST_BOARD_TOKEN__" />
   <title>降智检测看板 · magpie-iqtest</title>
   <link rel="stylesheet" href="board.css" />
   <script src="board.js" defer></script>
@@ -12,7 +13,7 @@
     <header class="topbar">
       <div class="title-block">
         <h1>降智检测看板</h1>
-        <p id="subtitle" class="subtitle">正在读取状态…</p>
+        <p id="subtitle" class="subtitle" role="status">正在读取状态…</p>
       </div>
       <div class="toolbar">
         <label class="model-picker" for="retestModelSelect">

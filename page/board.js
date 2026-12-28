@@ -10,6 +10,27 @@ function el(id) {
   return document.getElementById(id);
 }
 
+const boardToken = document.querySelector('meta[name="iqtest-token"]').content;
+
+async function requestBoard(path, options = {}) {
+  const res = await fetch(`api/${path}`, {
+    cache: "no-store",
+    ...options,
+    headers: { ...options.headers, "X-IQTest-Token": boardToken },
+  }).catch(() => {
+    throw new Error("无法连接看板服务，请稍后重试");
+  });
+  if (res.status === 401) {
+    // Restarting the plugin service invalidates the token in this document.
+    throw new Error("看板连接已过期，请点击「刷新」重新连接", { cause: res });
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 let toastTimer = null;
 function showToast(text) {
   el("toast").textContent = text;
@@ -80,9 +101,7 @@ async function loadGatewayModels(providerFilter) {
   const previous = select.value || currentDefaultModel;
   try {
     const query = providerFilter ? `?provider=${encodeURIComponent(providerFilter)}` : "";
-    const res = await fetch(`api/models${query}`, { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await requestBoard(`models${query}`);
     const models = Array.isArray(data.models) ? data.models : [];
 
     select.textContent = "";
@@ -209,22 +228,20 @@ function renderState(data) {
   }
 }
 
-async function fetchState() {
-  const res = await fetch("api/state", { cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
 async function refresh(silent = false) {
   const btn = el("refreshBtn");
   btn.disabled = true;
   try {
-    const data = await fetchState();
+    const data = await requestBoard("state");
     renderState(data);
     await loadGatewayModels(currentProviderFilter);
     if (!silent) showToast("已刷新");
   } catch (err) {
-    showToast(`刷新失败：${String(err?.message || err)}`);
+    if (!silent && err.cause?.status === 401) {
+      window.location.reload();
+      return;
+    }
+    el("subtitle").textContent = `刷新失败：${String(err?.message || err)}`;
   } finally {
     btn.disabled = false;
   }
@@ -236,13 +253,11 @@ async function retestAccount(ref, btn) {
   btn.textContent = "检测中…";
   try {
     const chosenModel = el("retestModelSelect")?.value || "";
-    const res = await fetch(`api/accounts/${encodeURIComponent(ref)}/retest`, {
+    const data = await requestBoard(`accounts/${encodeURIComponent(ref)}/retest`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(chosenModel ? { model: chosenModel } : {}),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     renderState(data.state);
     const verdict = data.result?.verdict;
     const label = verdict === "passed" ? "正常通过" : verdict === "degraded" ? "判定降智（已延后）" : "检测异常";
@@ -258,11 +273,9 @@ async function retestAccount(ref, btn) {
 async function clearAccount(ref, btn) {
   btn.disabled = true;
   try {
-    const res = await fetch(`api/accounts/${encodeURIComponent(ref)}/clear`, {
+    const data = await requestBoard(`accounts/${encodeURIComponent(ref)}/clear`, {
       method: "POST",
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     renderState(data.state);
     showToast("已清除该账号记录，下次请求会重新检测");
   } catch (err) {
@@ -276,9 +289,7 @@ async function clearAllDeferred() {
   const btn = el("clearDeferredBtn");
   btn.disabled = true;
   try {
-    const res = await fetch("api/clear-deferred", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    const data = await requestBoard("clear-deferred", { method: "POST" });
     renderState(data.state);
     showToast(data.cleared > 0 ? `已清空 ${data.cleared} 条延后记录` : "当前没有延后记录");
   } catch (err) {
