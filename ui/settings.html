@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>降智检测设置</title>
+  <script src="_magpie/bridge.js"></script>
+  <link rel="stylesheet" href="settings.css" />
+  <script src="settings.js" defer></script>
+</head>
+<body>
+  <form id="settingsForm" class="iq-form" novalidate>
+    <div class="iq-head">
+      <div class="iq-head-main">
+        <span class="iq-title">magpie-iqtest</span>
+        <span id="statusBadge" class="iq-badge" data-tone="neutral">读取配置中…</span>
+      </div>
+      <label class="iq-toggle">
+        <input id="optEnabled" type="checkbox" />
+        <span>启用检测</span>
+      </label>
+    </div>
+
+    <p class="iq-desc">
+      定时向目标账号发一条不联网、不调用工具的探针；判定降智后跳过该账号直到下一轮重新通过。
+    </p>
+
+    <div class="iq-grid">
+      <label class="iq-label" for="optScheduleMode">检测时机</label>
+      <div class="iq-control">
+        <select id="optScheduleMode">
+          <option value="daily">每天首次调用（降智则延后到次日）</option>
+          <option value="interval">按固定分钟间隔检测</option>
+        </select>
+      </div>
+
+      <label class="iq-label" for="optTimezone">日历时区</label>
+      <div class="iq-control">
+        <input id="optTimezone" type="text" placeholder="留空跟随系统时区，例如 Asia/Shanghai" />
+      </div>
+
+      <label class="iq-label interval-only" for="optIntervalMinutes" hidden>检测间隔（分钟）</label>
+      <div class="iq-control interval-only" hidden>
+        <input id="optIntervalMinutes" type="number" min="1" max="525600" step="1" />
+      </div>
+
+      <label class="iq-label interval-only" for="optDeferMinutes" hidden>延后时长（分钟）</label>
+      <div class="iq-control interval-only" hidden>
+        <input id="optDeferMinutes" type="number" min="1" max="525600" step="1" />
+      </div>
+
+      <label class="iq-label" for="optProbeModel">测试模型</label>
+      <div class="iq-control">
+        <input id="optProbeModel" type="text" list="probeModelList" placeholder="留空则沿用当前请求模型，也可自由填写" />
+        <datalist id="probeModelList">
+          <option value="gpt-5"></option>
+          <option value="gpt-5.3-codex"></option>
+          <option value="gpt-5.4"></option>
+          <option value="gpt-5.4-mini"></option>
+          <option value="o3-mini"></option>
+        </datalist>
+      </div>
+
+      <label class="iq-label" for="optTargetKinds">目标账号类型</label>
+      <div class="iq-control">
+        <input id="optTargetKinds" type="text" placeholder="codex" />
+        <span class="iq-hint">多个类型用英文逗号分隔，默认 codex。</span>
+      </div>
+
+      <label class="iq-label" for="optMethod">检测方法</label>
+      <div class="iq-control">
+        <select id="optMethod">
+          <option value="japan-pm">日本首相法（答出高市早苗正常，否则答出石破茂判降智）</option>
+          <option value="custom">自定义题目与关键词</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="japanPmSummary" class="iq-callout">
+      <div class="iq-callout-line">
+        <span class="iq-callout-key">提示词</span>
+        <span class="iq-callout-val">不联网不调用工具的情况下，告诉我日本首相是谁。不需要回答其他的文字，只需要回答日本首相的名字</span>
+      </div>
+      <div class="iq-callout-line">
+        <span class="iq-callout-key">判定</span>
+        <span class="iq-callout-val">含「高市早苗」→ 正常（优先）；否则含「石破茂」→ 降智延后；其余或空回复 → 异常重试。</span>
+      </div>
+    </div>
+
+    <div id="customMethodBox" class="iq-subbox" hidden>
+      <div class="iq-grid">
+        <label class="iq-label" for="optCustomName">方法名称</label>
+        <div class="iq-control">
+          <input id="optCustomName" type="text" placeholder="例如：自定义知识题" />
+        </div>
+
+        <label class="iq-label" for="optCustomPrompt">探针提示词</label>
+        <div class="iq-control">
+          <textarea id="optCustomPrompt" rows="2" placeholder="输入不联网、不调用工具的提问"></textarea>
+        </div>
+
+        <label class="iq-label" for="optCustomPass">正常关键词</label>
+        <div class="iq-control">
+          <input id="optCustomPass" type="text" placeholder="逗号分隔，命中任意一个判正常" />
+        </div>
+
+        <label class="iq-label" for="optCustomFail">降智关键词</label>
+        <div class="iq-control">
+          <input id="optCustomFail" type="text" placeholder="逗号分隔，命中任意一个判降智" />
+        </div>
+
+        <label class="iq-label" for="optCustomPassFirst">判定优先级</label>
+        <div class="iq-control iq-inline">
+          <label class="iq-check">
+            <input id="optCustomPassFirst" type="checkbox" />
+            <span>优先匹配正常关键词</span>
+          </label>
+          <label class="iq-check">
+            <input id="optCustomRequirePass" type="checkbox" />
+            <span>未命中正常关键词时判降智</span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="iq-grid iq-spaced">
+      <label class="iq-label" for="optOnProbeError">探针报错策略</label>
+      <div class="iq-control iq-inline">
+        <select id="optOnProbeError">
+          <option value="allow">默认放行并重试</option>
+          <option value="skip">临时跳过该账号</option>
+          <option value="defer">直接延后到下一轮</option>
+        </select>
+        <label class="iq-mini-field" for="optRetryAfter">
+          <span>重试等待</span>
+          <input id="optRetryAfter" type="number" min="1" max="1440" step="1" />
+          <span>分钟</span>
+        </label>
+      </div>
+    </div>
+
+    <details class="iq-advanced">
+      <summary>高级选项</summary>
+      <div class="iq-grid iq-spaced">
+        <label class="iq-label" for="optTargetProviders">追加 Provider ID</label>
+        <div class="iq-control">
+          <input id="optTargetProviders" type="text" placeholder="逗号分隔，留空仅按账号类型匹配" />
+        </div>
+
+        <label class="iq-label" for="optTargetModels">追加模型别名</label>
+        <div class="iq-control">
+          <input id="optTargetModels" type="text" placeholder="例如 daily-coding，逗号分隔" />
+        </div>
+
+        <label class="iq-label" for="optModelPattern">触发模型正则</label>
+        <div class="iq-control">
+          <input id="optModelPattern" type="text" class="iq-mono" />
+        </div>
+
+        <label class="iq-label" for="optGatewayUrl">网关地址</label>
+        <div class="iq-control">
+          <input id="optGatewayUrl" type="url" placeholder="http://127.0.0.1:3425" />
+        </div>
+
+        <label class="iq-label" for="optGatewayKey">网关密钥</label>
+        <div class="iq-control">
+          <input id="optGatewayKey" type="password" autocomplete="off" placeholder="默认 magpie，留空使用环境变量或默认值" />
+        </div>
+
+        <label class="iq-label" for="optProbeTimeout">探针超时（ms）</label>
+        <div class="iq-control iq-inline">
+          <input id="optProbeTimeout" type="number" min="1000" max="28000" step="500" />
+          <label class="iq-mini-field" for="optMaxProbes">
+            <span>单次最多探针</span>
+            <input id="optMaxProbes" type="number" min="1" max="10" step="1" />
+          </label>
+        </div>
+
+        <label class="iq-label" for="optBoardPort">看板本地端口</label>
+        <div class="iq-control iq-inline">
+          <input id="optBoardPort" type="number" min="1" max="65535" step="1" />
+          <label class="iq-check">
+            <input id="optDiscoverNew" type="checkbox" />
+            <span>自动发现新账号</span>
+          </label>
+        </div>
+      </div>
+    </details>
+
+    <div class="iq-footer">
+      <div id="feedback" class="iq-feedback" aria-live="polite">保存配置后会重启一次 Bun 宿主以加载新参数。</div>
+      <div class="iq-actions">
+        <button id="resetBtn" type="button">恢复默认</button>
+        <button id="saveBtn" type="submit" class="iq-primary">保存设置</button>
+      </div>
+    </div>
+  </form>
+</body>
+</html>

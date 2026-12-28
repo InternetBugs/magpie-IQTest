@@ -1,0 +1,242 @@
+const DEFAULT_MODEL_PATTERN = "(?:^|/)(?:gpt|o[134](?:-|$)|chatgpt|codex)";
+
+const DEFAULTS = {
+  enabled: true,
+  gatewayTimeoutMs: 25000,
+  gatewayUrl: "http://127.0.0.1:3425",
+  gatewayKey: "",
+  schedule: {
+    mode: "daily",
+    timezone: "",
+    intervalMinutes: 1440,
+    deferMinutes: 1440,
+  },
+  method: "japan-pm",
+  targetKinds: ["codex"],
+  targetProviders: [],
+  targetModels: [],
+  modelPattern: DEFAULT_MODEL_PATTERN,
+  probeModel: "",
+  probeMaxTokens: 512,
+  probeTimeoutMs: 12000,
+  maxProbesPerRequest: 3,
+  discoverNewAccounts: true,
+  onProbeError: "allow",
+  retryAfterMinutes: 5,
+  syncSettleMs: 1100,
+  boardPort: 3527,
+};
+
+let currentOptions = {};
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function parseList(raw) {
+  return String(raw || "")
+    .split(/[,，\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function formatList(list) {
+  return Array.isArray(list) ? list.join(", ") : "";
+}
+
+function intOr(raw, fallback, min, max) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+function setFeedback(text, tone = "neutral") {
+  const node = el("feedback");
+  node.textContent = text;
+  if (tone === "neutral") node.removeAttribute("data-tone");
+  else node.setAttribute("data-tone", tone);
+}
+
+function setBadge(enabled) {
+  const badge = el("statusBadge");
+  badge.textContent = enabled ? "已启用" : "已停用";
+  badge.setAttribute("data-tone", enabled ? "ok" : "warn");
+}
+
+function syncVisibility() {
+  const isInterval = el("optScheduleMode").value === "interval";
+  for (const node of document.querySelectorAll(".interval-only")) {
+    node.hidden = !isInterval;
+  }
+  const isCustom = el("optMethod").value === "custom";
+  el("japanPmSummary").hidden = isCustom;
+  el("customMethodBox").hidden = !isCustom;
+  setBadge(el("optEnabled").checked);
+}
+
+function populateForm(raw) {
+  const opts = raw && typeof raw === "object" ? raw : {};
+  const schedule = opts.schedule && typeof opts.schedule === "object" ? opts.schedule : {};
+  const methodId = typeof opts.method === "string" && opts.method.trim() ? opts.method.trim() : "japan-pm";
+  const isCustom = methodId !== "japan-pm";
+  const customCfg =
+    (opts.methods && opts.methods[methodId]) ||
+    opts.methodConfig ||
+    {};
+
+  el("optEnabled").checked = opts.enabled !== false;
+  el("optScheduleMode").value = schedule.mode === "interval" ? "interval" : "daily";
+  el("optTimezone").value = typeof schedule.timezone === "string" ? schedule.timezone : "";
+  el("optIntervalMinutes").value = intOr(schedule.intervalMinutes, 1440, 1, 525600);
+  el("optDeferMinutes").value = intOr(schedule.deferMinutes, 1440, 1, 525600);
+  el("optProbeModel").value = typeof opts.probeModel === "string" ? opts.probeModel : "";
+  el("optTargetKinds").value = formatList(Array.isArray(opts.targetKinds) ? opts.targetKinds : ["codex"]);
+  el("optMethod").value = isCustom ? "custom" : "japan-pm";
+
+  el("optCustomName").value = typeof customCfg.name === "string" ? customCfg.name : "";
+  el("optCustomPrompt").value = typeof customCfg.prompt === "string" ? customCfg.prompt : "";
+  el("optCustomPass").value = formatList(customCfg.passPatterns);
+  el("optCustomFail").value = formatList(customCfg.failPatterns);
+  el("optCustomPassFirst").checked = customCfg.passFirst === true;
+  el("optCustomRequirePass").checked = customCfg.requirePassPattern === true;
+
+  el("optOnProbeError").value =
+    opts.onProbeError === "skip" || opts.onProbeError === "defer" ? opts.onProbeError : "allow";
+  el("optRetryAfter").value = intOr(opts.retryAfterMinutes, 5, 1, 1440);
+
+  el("optTargetProviders").value = formatList(opts.targetProviders);
+  el("optTargetModels").value = formatList(opts.targetModels);
+  el("optModelPattern").value =
+    typeof opts.modelPattern === "string" && opts.modelPattern.trim()
+      ? opts.modelPattern
+      : DEFAULT_MODEL_PATTERN;
+  el("optGatewayUrl").value =
+    typeof opts.gatewayUrl === "string" && opts.gatewayUrl.trim()
+      ? opts.gatewayUrl
+      : DEFAULTS.gatewayUrl;
+  el("optGatewayKey").value = typeof opts.gatewayKey === "string" ? opts.gatewayKey : "";
+  el("optProbeTimeout").value = intOr(opts.probeTimeoutMs, 12000, 1000, 28000);
+  el("optMaxProbes").value = intOr(opts.maxProbesPerRequest, 3, 1, 10);
+  el("optBoardPort").value = intOr(opts.boardPort, 3527, 1, 65535);
+  el("optDiscoverNew").checked = opts.discoverNewAccounts !== false;
+
+  syncVisibility();
+}
+
+function collectOptions() {
+  const isCustom = el("optMethod").value === "custom";
+  const methodId = isCustom
+    ? (currentOptions.method && currentOptions.method !== "japan-pm" ? currentOptions.method : "custom")
+    : "japan-pm";
+
+  const next = {
+    ...currentOptions,
+    enabled: el("optEnabled").checked,
+    gatewayTimeoutMs: intOr(currentOptions.gatewayTimeoutMs, DEFAULTS.gatewayTimeoutMs, 100, 30000),
+    gatewayUrl: el("optGatewayUrl").value.trim() || DEFAULTS.gatewayUrl,
+    gatewayKey: el("optGatewayKey").value.trim(),
+    schedule: {
+      ...(currentOptions.schedule && typeof currentOptions.schedule === "object" ? currentOptions.schedule : {}),
+      mode: el("optScheduleMode").value === "interval" ? "interval" : "daily",
+      timezone: el("optTimezone").value.trim(),
+      intervalMinutes: intOr(el("optIntervalMinutes").value, 1440, 1, 525600),
+      deferMinutes: intOr(el("optDeferMinutes").value, 1440, 1, 525600),
+    },
+    method: methodId,
+    targetKinds: parseList(el("optTargetKinds").value).map((s) => s.toLowerCase()),
+    targetProviders: parseList(el("optTargetProviders").value),
+    targetModels: parseList(el("optTargetModels").value),
+    modelPattern: el("optModelPattern").value.trim() || DEFAULT_MODEL_PATTERN,
+    probeModel: el("optProbeModel").value.trim(),
+    probeMaxTokens: intOr(currentOptions.probeMaxTokens, DEFAULTS.probeMaxTokens, 16, 4096),
+    probeTimeoutMs: intOr(el("optProbeTimeout").value, 12000, 1000, 28000),
+    maxProbesPerRequest: intOr(el("optMaxProbes").value, 3, 1, 10),
+    discoverNewAccounts: el("optDiscoverNew").checked,
+    onProbeError: el("optOnProbeError").value,
+    retryAfterMinutes: intOr(el("optRetryAfter").value, 5, 1, 1440),
+    syncSettleMs: intOr(currentOptions.syncSettleMs, DEFAULTS.syncSettleMs, 0, 5000),
+    boardPort: intOr(el("optBoardPort").value, 3527, 1, 65535),
+  };
+
+  if (next.targetKinds.length === 0 && next.targetProviders.length === 0) {
+    next.targetKinds = ["codex"];
+  }
+
+  if (isCustom) {
+    const prompt = el("optCustomPrompt").value.trim();
+    if (!prompt) {
+      throw new Error("请填写自定义检测方法的探针提示词。");
+    }
+    const methods = currentOptions.methods && typeof currentOptions.methods === "object"
+      ? { ...currentOptions.methods }
+      : {};
+    methods[methodId] = {
+      name: el("optCustomName").value.trim() || "自定义检测",
+      prompt,
+      passPatterns: parseList(el("optCustomPass").value),
+      failPatterns: parseList(el("optCustomFail").value),
+      passFirst: el("optCustomPassFirst").checked,
+      requirePassPattern: el("optCustomRequirePass").checked,
+    };
+    next.methods = methods;
+  }
+
+  return next;
+}
+
+async function init() {
+  el("optScheduleMode").addEventListener("change", syncVisibility);
+  el("optMethod").addEventListener("change", syncVisibility);
+  el("optEnabled").addEventListener("change", syncVisibility);
+
+  el("resetBtn").addEventListener("click", () => {
+    populateForm(DEFAULTS);
+    setFeedback("已填入默认值，点击「保存设置」生效。");
+  });
+
+  el("settingsForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const saveBtn = el("saveBtn");
+    let next;
+    try {
+      next = collectOptions();
+    } catch (err) {
+      setFeedback(String(err?.message || err), "err");
+      return;
+    }
+
+    saveBtn.disabled = true;
+    setFeedback("正在保存…");
+    try {
+      if (window.magpie && window.magpie.options) {
+        const saved = await window.magpie.options.set(next);
+        currentOptions = saved && typeof saved === "object" ? saved : next;
+      } else {
+        currentOptions = next;
+      }
+      populateForm(currentOptions);
+      setFeedback("已保存，宿主正在重载新配置。", "ok");
+    } catch (err) {
+      setFeedback(`保存失败：${String(err?.message || err)}`, "err");
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  try {
+    if (window.magpie) {
+      await window.magpie.ready;
+      const loaded = await window.magpie.options.get();
+      currentOptions = loaded && typeof loaded === "object" ? loaded : {};
+    }
+    populateForm(currentOptions);
+    setFeedback("保存配置后会重启一次 Bun 宿主以加载新参数。");
+  } catch (err) {
+    el("statusBadge").textContent = "读取失败";
+    el("statusBadge").setAttribute("data-tone", "err");
+    populateForm(DEFAULTS);
+    setFeedback(`读取配置失败：${String(err?.message || err)}`, "err");
+  }
+}
+
+init();
