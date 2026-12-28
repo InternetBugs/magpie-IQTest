@@ -24,6 +24,10 @@ test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
   assert.equal(pkg.magpie.page.service.option, "boardPort");
   assert.equal(pkg.magpie.options.boardPort, 3527);
 
+  // Magpie's allow-scripts sandbox blocks form submissions before a submit event fires.
+  const settings = fs.readFileSync(pkg.magpie.panels[0].file, "utf8");
+  assert.match(settings, /<button\b[^>]*id="saveBtn"[^>]*type="button"/);
+
   for (const rel of [
     pkg.main,
     pkg.magpie.middleware,

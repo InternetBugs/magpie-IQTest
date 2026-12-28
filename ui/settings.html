@@ -9,7 +9,7 @@
   <script src="settings.js" defer></script>
 </head>
 <body>
-  <form id="settingsForm" class="iq-form" novalidate>
+  <div id="settingsForm" class="iq-form" role="form" aria-label="降智检测设置">
     <div class="iq-head">
       <div class="iq-head-main">
         <span class="iq-title">magpie-iqtest</span>
@@ -201,9 +201,9 @@
       <div id="feedback" class="iq-feedback" aria-live="polite">保存配置后会重启一次 Bun 宿主以加载新参数。</div>
       <div class="iq-actions">
         <button id="resetBtn" type="button">恢复默认</button>
-        <button id="saveBtn" type="submit" class="iq-primary">保存设置</button>
+        <button id="saveBtn" type="button" class="iq-primary" disabled>保存设置</button>
       </div>
     </div>
-  </form>
+  </div>
 </body>
 </html>

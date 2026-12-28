@@ -444,9 +444,9 @@ async function init() {
     setFeedback("已填入默认值，点击「保存设置」生效。");
   });
 
-  el("settingsForm").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const saveBtn = el("saveBtn");
+  // Magpie allows scripts but blocks native form submission in its sandbox.
+  const saveBtn = el("saveBtn");
+  saveBtn.addEventListener("click", async () => {
     let next;
     try {
       next = collectOptions();
@@ -456,36 +456,37 @@ async function init() {
     }
 
     saveBtn.disabled = true;
+    el("settingsForm").inert = true;
     setFeedback("正在保存…");
     try {
-      if (window.magpie && window.magpie.options) {
-        const saved = await window.magpie.options.set(next);
-        currentOptions = saved && typeof saved === "object" ? saved : next;
-      } else {
-        currentOptions = next;
-      }
+      const saved = await window.magpie.options.set(next);
+      currentOptions = saved && typeof saved === "object" ? saved : next;
       populateForm(currentOptions);
       setFeedback("已保存，宿主正在重载新配置。", "ok");
     } catch (err) {
       setFeedback(`保存失败：${String(err?.message || err)}`, "err");
     } finally {
+      el("settingsForm").inert = false;
       saveBtn.disabled = false;
     }
   });
 
   try {
-    if (window.magpie) {
-      await window.magpie.ready;
-      const loaded = await window.magpie.options.get();
-      currentOptions = loaded && typeof loaded === "object" ? loaded : {};
+    if (!window.magpie?.options) throw new Error("请在 Magpie 中打开降智检测设置。");
+    await window.magpie.ready;
+    const loaded = await window.magpie.options.get();
+    if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) {
+      throw new Error("Magpie 返回的配置格式有误，请重新打开设置。");
     }
+    currentOptions = loaded;
     populateForm(currentOptions);
     await loadProviders();
     setFeedback("保存配置后会重启一次 Bun 宿主以加载新参数。");
+    saveBtn.disabled = false;
   } catch (err) {
+    populateForm(DEFAULTS);
     el("statusBadge").textContent = "读取失败";
     el("statusBadge").setAttribute("data-tone", "err");
-    populateForm(DEFAULTS);
     setFeedback(`读取配置失败：${String(err?.message || err)}`, "err");
   }
 }
