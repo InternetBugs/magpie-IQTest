@@ -133,11 +133,18 @@ function renderState(data) {
   const method = cfg.method || {};
   el("methodName").textContent = method.name || method.id || "—";
   el("methodPrompt").textContent = method.prompt || "未配置提示词";
+  const errLabel =
+    cfg.onProbeError === "skip"
+      ? "拦截跳过"
+      : cfg.onProbeError === "defer"
+        ? "延后到下一轮"
+        : "放行";
+  const retryText = `报错：${errLabel}（${cfg.retryAfterMinutes || 5} 分钟后重试）`;
   if (Array.isArray(method.passPatterns) && method.passPatterns.length > 0) {
     const first = method.passFirst ? "优先" : "其次";
-    el("methodRule").textContent = `正常：${method.passPatterns[0]}（${first}） / 降智：${(method.failPatterns || [])[0] || "无"}`;
+    el("methodRule").textContent = `正常：${method.passPatterns[0]}（${first}） / 降智：${(method.failPatterns || [])[0] || "无"} / ${retryText}`;
   } else {
-    el("methodRule").textContent = `降智关键词：${(method.failPatterns || []).join("、") || "无"}`;
+    el("methodRule").textContent = `降智关键词：${(method.failPatterns || []).join("、") || "无"} / ${retryText}`;
   }
 
   const tbody = el("accountsBody");

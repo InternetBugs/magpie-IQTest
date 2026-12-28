@@ -127,17 +127,20 @@
 
     <div class="iq-grid iq-spaced">
       <label class="iq-label" for="optOnProbeError">探针报错策略</label>
-      <div class="iq-control iq-inline">
-        <select id="optOnProbeError">
-          <option value="allow">默认放行并重试</option>
-          <option value="skip">临时跳过该账号</option>
-          <option value="defer">直接延后到下一轮</option>
-        </select>
-        <label class="iq-mini-field" for="optRetryAfter">
-          <span>重试等待</span>
-          <input id="optRetryAfter" type="number" min="1" max="1440" step="1" />
-          <span>分钟</span>
-        </label>
+      <div class="iq-control">
+        <div class="iq-inline">
+          <select id="optOnProbeError">
+            <option value="allow">放行并按间隔重试</option>
+            <option value="skip">拦截（临时跳过该账号并重试）</option>
+            <option value="defer">拦截并延后到下一轮</option>
+          </select>
+          <label class="iq-mini-field" for="optRetryAfter">
+            <span>重试等待</span>
+            <input id="optRetryAfter" type="number" min="1" max="1440" step="1" />
+            <span>分钟</span>
+          </label>
+        </div>
+        <span class="iq-hint">出现超时、429/5xx 或未命中关键词时，按上方策略决定放行或拦截，并在等待指定分钟数后重试（初始模板：放行 / 5 分钟）。</span>
       </div>
     </div>
 
