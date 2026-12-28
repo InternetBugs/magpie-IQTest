@@ -35,6 +35,8 @@ function discoveryFailure(nowMs, options) {
 }
 
 function listDueKnownRefs(state, nowMs, options) {
+  const pending = Object.keys(state.pendingRetests).filter((ref) =>
+    isTargetAccount(state.pendingRetests[ref], options));
   const deferred = [];
   const other = [];
   for (const [ref, entry] of Object.entries(state.accounts || {})) {
@@ -46,17 +48,15 @@ function listDueKnownRefs(state, nowMs, options) {
     if (entry.status === "deferred") deferred.push(ref);
     else other.push(ref);
   }
-  return [...deferred, ...other];
+  return [...pending, ...deferred, ...other];
 }
 
 
 function markAccountBackoff(state, ref, nowMs, retryAfterMinutes, reason) {
-  const entry = state.accounts[ref];
-  if (!entry || typeof entry !== "object") return;
+  const entry = state.accounts[ref] || { ...state.pendingRetests[ref], status: "error", blocked: true };
+  state.accounts[ref] = entry;
   entry.retryAfterMs = nowMs + retryAfterMinutes * 60_000;
   entry.lastError = String(reason || "no candidates");
-  state.revision = (Number(state.revision) || 0) + 1;
-  state.updatedAt = new Date(nowMs).toISOString();
 }
 
 export function createHooks(deps = {}) {
@@ -72,7 +72,7 @@ export function createHooks(deps = {}) {
   async function runProbeCycle(options, probeModel, signal) {
     const startMs = now();
     const todayKey = getDateKey(startMs, options.schedule.timezone);
-    const deadlineMs = startMs + Math.max(2000, options.gatewayTimeoutMs - 2000);
+    const deadlineMs = startMs + options.gatewayTimeoutMs - 2000;
     let state = loadState(options.statePath);
     let middlewareChanged = false;
     if (readEmbeddedRevision(middlewarePath) !== state.revision) {
@@ -107,12 +107,13 @@ export function createHooks(deps = {}) {
     const original = structuredClone(state);
     const probedRefs = [];
     let probesRun = 0;
+    const outOfTime = () => deadlineMs - now() < (probesRun === 0 ? 1000 : MIN_PROBE_BUDGET_MS);
 
     // Phase 1: probe known accounts due for check (deferred accounts first).
     for (const ref of dueKnownRefs) {
       if (probesRun >= options.maxProbesPerRequest) break;
       if (signal?.aborted) break;
-      if (deadlineMs - now() < MIN_PROBE_BUDGET_MS) break;
+      if (outOfTime()) break;
 
       const nonce = crypto.randomUUID();
       const res = await sendProbe({
@@ -148,7 +149,7 @@ export function createHooks(deps = {}) {
       if (!res.ok) {
         recordProbeOutcome(
           state,
-          { ref },
+          state.pendingRetests[ref] || { ref },
           { verdict: "error", reason: res.error, answer: "" },
           checkedAtMs,
           options,
@@ -174,7 +175,7 @@ export function createHooks(deps = {}) {
       delete state.discoveryErrors[probeModel];
       if (previousFailure) stateChanged = true;
       while (probesRun < options.maxProbesPerRequest) {
-        if (signal?.aborted || deadlineMs - now() < MIN_PROBE_BUDGET_MS) break;
+        if (signal?.aborted || outOfTime()) break;
         const res = await sendProbe({
           options,
           model: probeModel,
@@ -216,6 +217,8 @@ export function createHooks(deps = {}) {
         let changed = false;
         for (const ref of probedRefs) {
           if (!isDeepStrictEqual(latest.accounts[ref], original.accounts[ref])) continue;
+          if (!isDeepStrictEqual(latest.pendingRetests[ref], original.pendingRetests[ref])) continue;
+          delete latest.pendingRetests[ref];
           latest.accounts[ref] = state.accounts[ref];
           changed = true;
         }

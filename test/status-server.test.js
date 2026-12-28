@@ -59,6 +59,20 @@ test("manual and automatic retests discard missing or mismatched account identit
   assert.equal(read().accounts.A.status, "passed");
 });
 
+test("cleared accounts are retested first even with discovery disabled and a short timeout", async (t) => {
+  const probes = [];
+  const { post, read, auto } = await setupRetests(t, (_, init) => {
+    const ref = JSON.parse(init.body).__magpie_iqtest.targetRef;
+    probes.push(ref);
+    return reply(ref, "石破茂");
+  });
+  await post("B", "clear");
+  await auto({ discoverNewAccounts: false, gatewayTimeoutMs: 4000 });
+  assert.deepEqual(probes, ["B"]);
+  assert.equal(read().accounts.B.blocked, true);
+  assert.deepEqual(read().pendingRetests, {});
+});
+
 test("concurrent retests merge other accounts and discard stale results after clear", async (t) => {
   let release, started;
   const ready = new Promise((resolve) => { started = resolve; });

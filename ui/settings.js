@@ -285,10 +285,10 @@ function populateForm(raw) {
   const schedule = opts.schedule && typeof opts.schedule === "object" ? opts.schedule : {};
   const methodId = typeof opts.method === "string" && opts.method.trim() ? opts.method.trim() : "japan-pm";
   const isCustom = methodId !== "japan-pm";
-  const customCfg =
-    (opts.methods && opts.methods[methodId]) ||
-    opts.methodConfig ||
-    {};
+  const customCfg = {
+    ...opts.methods?.[methodId],
+    ...opts.methodConfig,
+  };
 
   selectedProviderId = inferSelectedProvider(opts);
   selectedProbeModel = typeof opts.probeModel === "string" ? opts.probeModel.trim() : "";
@@ -357,7 +357,7 @@ function collectOptions() {
   const next = {
     ...currentOptions,
     enabled: el("optEnabled").checked,
-    gatewayTimeoutMs: intOr(currentOptions.gatewayTimeoutMs, DEFAULTS.gatewayTimeoutMs, 100, 30000),
+    gatewayTimeoutMs: intOr(currentOptions.gatewayTimeoutMs, DEFAULTS.gatewayTimeoutMs, 4500, 30000),
     gatewayUrl: el("optGatewayUrl").value.trim() || DEFAULTS.gatewayUrl,
     gatewayKey: el("optGatewayKey").value.trim(),
     schedule: {
@@ -390,6 +390,7 @@ function collectOptions() {
     next.targetKinds = ["codex"];
   }
 
+  if (methodId !== currentOptions.method || isCustom) next.methodConfig = {};
   if (isCustom) {
     const prompt = el("optCustomPrompt").value.trim();
     if (!prompt) {
@@ -399,6 +400,8 @@ function collectOptions() {
       ? { ...currentOptions.methods }
       : {};
     methods[methodId] = {
+      ...methods[methodId],
+      ...(currentOptions.method === methodId ? currentOptions.methodConfig : {}),
       name: el("optCustomName").value.trim() || "自定义检测",
       prompt,
       passPatterns: parseList(el("optCustomPass").value),
@@ -440,7 +443,10 @@ async function initSettings() {
   el("reloadProvidersBtn").addEventListener("click", loadProviders);
 
   el("resetBtn").addEventListener("click", () => {
-    populateForm(DEFAULTS);
+    const methods = { ...currentOptions.methods };
+    delete methods[DEFAULTS.method];
+    currentOptions = { ...currentOptions, ...DEFAULTS, methods, methodConfig: {} };
+    populateForm(currentOptions);
     setFeedback("已填入默认值，点击「保存设置」生效。");
   });
 
