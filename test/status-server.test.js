@@ -338,3 +338,89 @@ test("status server serves board, enforces loopback origin/host, and handles ret
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("status server retries EADDRINUSE during fast and background host handoffs and cancels on close", async (t) => {
+  const logger = { log() {}, warn() {}, error() {} };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // 1. Fast handoff: previous listener releases within initialRetryMs.
+  const firstHolder = createStatusServer({ logger });
+  const held1 = await firstHolder.start(0);
+  assert.equal(held1.started, true);
+  setTimeout(() => { void firstHolder.close(); }, 40);
+
+  const fastNext = createStatusServer({
+    logger,
+    initialRetryMs: 500,
+    retryIntervalMs: 15,
+    maxRetryMs: 1000,
+  });
+  t.after(() => fastNext.close());
+  const fastStarted = await fastNext.start(held1.port);
+  assert.equal(fastStarted.started, true);
+  assert.equal(fastStarted.port, held1.port);
+  const fastRes = await fetch(`http://127.0.0.1:${held1.port}/board.html`);
+  assert.equal(fastRes.status, 200);
+  await fastRes.text();
+  await fastNext.close();
+
+  // 2. Slow handoff: start returns pending promptly, then binds in background once previous host exits.
+  const secondHolder = createStatusServer({ logger });
+  const held2 = await secondHolder.start(0);
+  assert.equal(held2.started, true);
+
+  const slowNext = createStatusServer({
+    logger,
+    initialRetryMs: 40,
+    retryIntervalMs: 15,
+    backgroundRetryIntervalMs: 20,
+    maxRetryMs: 2000,
+  });
+  t.after(() => slowNext.close());
+  const slowStarted = await slowNext.start(held2.port);
+  assert.equal(slowStarted.started, false);
+  assert.equal(slowStarted.pending, true);
+  assert.equal(slowStarted.reason, "EADDRINUSE");
+
+  // Keep-alive request against previous holder must not stall close().
+  const warmRes = await fetch(`http://127.0.0.1:${held2.port}/board.html`);
+  assert.equal(warmRes.status, 200);
+  await warmRes.text();
+  const closeStart = Date.now();
+  await secondHolder.close();
+  assert.ok(Date.now() - closeStart < 500, "close() should not hang on keep-alive sockets");
+
+  let bound = false;
+  for (let i = 0; i < 40; i++) {
+    if (slowNext.server.listening) {
+      bound = true;
+      break;
+    }
+    await sleep(25);
+  }
+  assert.equal(bound, true, "background retry should bind once previous listener exits");
+  const slowRes = await fetch(`http://127.0.0.1:${held2.port}/board.html`);
+  assert.equal(slowRes.status, 200);
+  await slowRes.text();
+  await slowNext.close();
+
+  // 3. close() cancels pending background retries so server never binds afterwards.
+  const thirdHolder = createStatusServer({ logger });
+  const held3 = await thirdHolder.start(0);
+  assert.equal(held3.started, true);
+  t.after(() => thirdHolder.close());
+
+  const cancelled = createStatusServer({
+    logger,
+    initialRetryMs: 30,
+    retryIntervalMs: 15,
+    backgroundRetryIntervalMs: 15,
+    maxRetryMs: 2000,
+  });
+  const pendingRes = await cancelled.start(held3.port);
+  assert.equal(pendingRes.pending, true);
+  await cancelled.close();
+  await thirdHolder.close();
+  await sleep(80);
+  assert.equal(cancelled.server.listening, false);
+});

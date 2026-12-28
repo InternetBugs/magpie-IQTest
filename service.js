@@ -15,7 +15,7 @@ export default async function magpieIqtestService(_input, rawOptions) {
   }
   const instance = createStatusServer({ options });
   const res = await instance.start(options.boardPort);
-  if (res.started) {
+  if (res.started || res.pending) {
     activeServer = instance;
   }
   return {};
