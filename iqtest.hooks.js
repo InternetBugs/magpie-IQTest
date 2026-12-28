@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { isTargetAccount, normalizeOptions, shouldInspectModel } from "./lib/config.js";
 import { evaluateAnswer, resolveMethod } from "./lib/methods.js";
 import { PROBE_FIELD, sendProbe } from "./lib/probe.js";
@@ -9,8 +10,7 @@ import {
   loadState,
   readEmbeddedRevision,
   recordProbeOutcome,
-  saveState,
-  syncMiddlewareSnapshot,
+  updateState,
 } from "./lib/state.js";
 
 const DEFAULT_MIDDLEWARE_PATH = path.join(
@@ -83,23 +83,15 @@ export function createHooks(deps = {}) {
   let lastDiscoveryErrorAtMs = 0;
   let warnedNoMiddleware = false;
 
-  function syncSafely(state) {
-    try {
-      const res = syncMiddlewareSnapshot(middlewarePath, state);
-      return res.changed;
-    } catch (err) {
-      logger.warn?.(
-        `[magpie-iqtest] failed to sync middleware snapshot: ${String(err?.message || err)}`,
-      );
-      return false;
-    }
-  }
-
   async function runProbeCycle(options, probeModel, signal) {
     const startMs = now();
     const todayKey = getDateKey(startMs, options.schedule.timezone);
     const deadlineMs = startMs + Math.max(2000, options.gatewayTimeoutMs - 2000);
-    const state = loadState(options.statePath);
+    let state = loadState(options.statePath);
+    let middlewareChanged = false;
+    if (readEmbeddedRevision(middlewarePath) !== state.revision) {
+      ({ state, middlewareChanged } = await updateState(options.statePath, middlewarePath));
+    }
     let method;
     try {
       method = resolveMethod(options);
@@ -109,11 +101,6 @@ export function createHooks(deps = {}) {
     }
 
     let stateChanged = false;
-    let middlewareChanged = false;
-
-    if (readEmbeddedRevision(middlewarePath) !== state.revision) {
-      middlewareChanged = syncSafely(state) || middlewareChanged;
-    }
 
     const dueKnownRefs = listDueKnownRefs(state, startMs, options);
     const discoveryAllowed =
@@ -128,6 +115,7 @@ export function createHooks(deps = {}) {
       return;
     }
 
+    const original = structuredClone(state);
     const probedRefs = [];
     let probesRun = 0;
 
@@ -269,8 +257,21 @@ export function createHooks(deps = {}) {
     }
 
     if (stateChanged) {
-      saveState(options.statePath, state);
-      middlewareChanged = syncSafely(state) || middlewareChanged;
+      const saved = await updateState(options.statePath, middlewarePath, (latest) => {
+        let changed = false;
+        for (const ref of probedRefs) {
+          if (!isDeepStrictEqual(latest.accounts[ref], original.accounts[ref])) continue;
+          latest.accounts[ref] = state.accounts[ref];
+          changed = true;
+        }
+        if (state.lastDiscoveryAtMs !== original.lastDiscoveryAtMs && latest.revision === original.revision) {
+          latest.lastDiscoveryAtMs = state.lastDiscoveryAtMs;
+          latest.lastDiscoveryDate = state.lastDiscoveryDate;
+          changed = true;
+        }
+        return changed;
+      }, now);
+      middlewareChanged ||= saved.middlewareChanged;
     }
 
     if (middlewareChanged && options.syncSettleMs > 0) {
@@ -304,7 +305,13 @@ export function createHooks(deps = {}) {
       });
     }
 
-    await inFlight;
+    try {
+      await inFlight;
+    } catch (err) {
+      logger.error?.(`[magpie-iqtest] ${err.message}`);
+      // Only synchronous middleware can reject a request in Magpie.
+      return { ...body, __magpie_iqtest_unavailable: true };
+    }
     return undefined;
   }
 

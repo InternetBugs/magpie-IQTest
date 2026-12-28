@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createHooks } from "../iqtest.hooks.js";
+import * as middleware from "../iqtest.middleware.js";
 import { createStatusServer, parseGatewayModels } from "../lib/status-server.js";
 import {
   createEmptyState,
@@ -12,6 +14,82 @@ import {
   saveState,
 } from "../lib/state.js";
 import { normalizeOptions } from "../lib/config.js";
+
+async function setupRetests(t, fetchImpl) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iqtest-retest-"));
+  const middlewarePath = path.join(dir, "mw.js");
+  fs.copyFileSync(path.resolve("iqtest.middleware.js"), middlewarePath);
+  const statePath = path.join(dir, "state.json");
+  const options = normalizeOptions({ statePath, syncSettleMs: 0 });
+  const state = createEmptyState();
+  const yesterday = Date.now() - 86400000;
+  for (const ref of ["A", "B"]) {
+    recordProbeOutcome(state, { ref, kind: "codex" }, { verdict: "passed" }, yesterday, options);
+  }
+  saveState(statePath, state);
+  const logger = { log() {}, warn() {}, error() {} };
+  const deps = { options, middlewarePath, fetchImpl, logger };
+  const srv = createStatusServer(deps);
+  t.after(async () => {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { port } = await srv.start(0);
+  const base = `http://127.0.0.1:${port}/api`;
+  const post = (ref, action = "retest") =>
+    fetch(`${base}/accounts/${ref}/${action}`, { method: "POST" });
+  const auto = (extra = {}) => createHooks(deps).onRequest({ model: "gpt-5" }, {
+    options: { ...options, maxProbesPerRequest: 1, ...extra },
+  });
+  return { post, auto, statePath, middlewarePath, base, read: () => loadState(statePath) };
+}
+
+function reply(ref, text) {
+  return Response.json({ output_text: text, _magpie_iqtest: { ref, kind: "codex" } });
+}
+
+test("concurrent retests merge other accounts and discard stale results after clear", async (t) => {
+  let release, started;
+  const ready = new Promise((resolve) => { started = resolve; });
+  const wait = new Promise((resolve) => { release = resolve; });
+  const { post, auto, read, middlewarePath } = await setupRetests(t, async (_, init) => {
+    const ref = JSON.parse(init.body).__magpie_iqtest.targetRef;
+    if (ref === "B") return reply("B", "石破茂");
+    started();
+    await wait;
+    return reply("A", "高市早苗");
+  });
+  const manual = post("A");
+  const automatic = auto();
+  await ready;
+  assert.equal((await post("B")).status, 200);
+  assert.equal((await post("A", "clear")).status, 200);
+  release();
+  await automatic;
+  assert.equal((await manual).status, 409);
+  assert.equal(read().accounts.B.blocked, true);
+  assert.equal(read().accounts.A, undefined);
+  assert.equal(readEmbeddedRevision(middlewarePath), read().revision);
+});
+
+test("sync failures are reported, repairable and corrupt state preserves the last snapshot", async (t) => {
+  const { post, auto, middlewarePath, statePath, base, read } = await setupRetests(t, () => reply("A", "石破茂"));
+  fs.writeFileSync(middlewarePath, "missing markers");
+  assert.equal((await post("A")).status, 503);
+  assert.equal(read().accounts.A.blocked, true);
+  assert.equal((await fetch(`${base}/state`)).status, 503);
+  fs.copyFileSync(path.resolve("iqtest.middleware.js"), middlewarePath);
+  assert.equal((await fetch(`${base}/state`)).status, 200);
+  const revision = readEmbeddedRevision(middlewarePath);
+  assert.equal(revision, read().revision);
+  fs.writeFileSync(statePath, "{");
+  const body = await auto();
+  let rejected;
+  middleware.onRequest(body, { reject(status) { rejected = status; } });
+  assert.equal(rejected, 503);
+  assert.equal(readEmbeddedRevision(middlewarePath), revision);
+  assert.equal(fs.readFileSync(statePath, "utf8"), "{");
+});
 
 test("manifest and UI HTML files satisfy Magpie CSP and path rules", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));

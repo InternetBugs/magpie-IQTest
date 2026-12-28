@@ -72,6 +72,10 @@ function containsRef(list, ref) {
 
 export function onRequest(body, ctx) {
   if (!body || typeof body !== "object") return undefined;
+  if (body.__magpie_iqtest_unavailable === true) {
+    ctx.reject(503, "IQTest account state is unavailable. Please retry.");
+    return undefined;
+  }
   if (!hasOwn(body, PROBE_FIELD)) return undefined;
 
   const marker = body[PROBE_FIELD];
