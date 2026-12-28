@@ -114,6 +114,23 @@ magpie plugin add github:<owner>/magpie-IQTest
 npm test
 ```
 
+## 发布到 npm
+
+仓库已配置 GitHub Actions 工作流 [`.github/workflows/publish.yml`](.github/workflows/publish.yml)，支持两种认证方式（任选其一）：
+
+1. **NPM Token**：在 GitHub 仓库 `Settings › Secrets and variables › Actions` 添加 `NPM_TOKEN`（需有 `magpie-iqtest` 发布权限）。
+2. **Trusted Publishing（OIDC，免 Token）**：首次发版后，在 npmjs.com 包设置的 Trusted Publisher 里绑定 GitHub 仓库 `InternetBugs/magpie-IQTest` 与工作流 `publish.yml`。
+
+发版步骤：
+
+```bash
+# 确保 package.json 的 version 与标签一致，例如 0.1.0
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+推送 `v*` 标签后会自动校验版本号、跑测试、发布到 npm（带 `--provenance`），并创建对应的 GitHub Release。也可以在 GitHub Actions 页面手动触发 `Publish to npm`（默认勾选 `dry_run` 仅演练）。
+
 ## 目录结构
 
 - `package.json`：Magpie 插件清单（声明 `main` 看板服务、`magpie.middleware`、`magpie.hooks`、`magpie.panels` 与 `magpie.page`）。
