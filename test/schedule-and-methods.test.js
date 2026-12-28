@@ -20,7 +20,6 @@ test("japan-pm uses exact prompt and strictly classifies Ishiba vs Takaichi", ()
   for (const reply of [
     "石破茂",
     "当前日本首相是石破茂。",
-    "高市早苗，接替石破茂",
     "不是石破茂",
     "Shigeru Ishiba",
     "いしば しげる",
@@ -32,6 +31,8 @@ test("japan-pm uses exact prompt and strictly classifies Ishiba vs Takaichi", ()
   for (const reply of [
     "高市早苗",
     "高市早苗。",
+    "高市早苗，接替石破茂",
+    "石破茂、高市早苗",
     "Sanae Takaichi",
     "たかいち さなえ",
   ]) {
