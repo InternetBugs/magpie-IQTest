@@ -7,8 +7,10 @@
 把每个 GPT/Codex 账号当成一个每天上班要“打卡答题”的助手：
 
 - **默认时间**：每天第一次调用 GPT/Codex 模型时检测一次。
-- **默认方法**：日本首相法——在不带工具、不联网的情况下询问：`不联网的情况下，告诉我当前日本首相是谁`。
-- **判定与延后**：如果回答把 **石破茂** 当作现任首相，就判定为降智，把该账号自动延后到第二天；当天所有请求都会跳过它（多个账号会自动切去下一个正常账号）。第二天必须重新通过测试才能恢复使用，否则继续延后。
+- **默认方法**：日本首相法——在不带工具、不联网的情况下询问：`不联网不调用工具的情况下，告诉我日本首相是谁。不需要回答其他的文字，只需要回答日本首相的名字`。
+- **默认目标账号**：`codex`（可通过 `targetKinds` / `targetProviders` 调整）。
+- **测试模型**：支持通过 `probeModel` 自由指定任意模型 ID；留空则沿用当前请求所用的模型。
+- **判定与延后**：只要输出包含 **石破茂** 就判定为降智，当天直接跳过该账号（多账号会自动切去下一个正常的）；输出包含 **高市早苗** 则判定为正常；既不是石破茂也不是高市早苗（或空响应）则记为异常并在 `retryAfterMinutes` 后重试（原本已延后的账号仍保持锁定）。第二天必须重新通过测试才能恢复使用，否则继续延后。
 - **容错**：网络超时、HTTP 429/5xx 等探针报错不会把正常账号误判成降智（默认放行并在 5 分钟后重试）；原本就在延后期的账号遇到探针报错则继续保持锁定，直到真正通过测试。
 
 ## 工作原理
@@ -93,6 +95,8 @@ magpie plugin add github:<owner>/magpie-IQTest
 
 - `gatewayKey`：如果网关开启了自定义访问密钥，在此填写或设置环境变量 `MAGPIE_IQTEST_KEY` / `MAGPIE_KEY`（默认 `"magpie"`）。
 - `statePath`：状态文件路径，默认保存在 Magpie 配置目录下（Windows 为 `%APPDATA%\magpie\magpie-iqtest-state.json`，其他系统为 `$XDG_CONFIG_HOME/magpie/magpie-iqtest-state.json` 或 `~/.config/magpie/magpie-iqtest-state.json`）。
+- `probeModel`：测试时使用的模型 ID（可自由填写，如 `"gpt-5.4"` 或 `"codex/gpt-5.3-codex"`）；留空则沿用当前请求的模型。
+- `targetKinds`：目标账号类型，默认为 `["codex"]`。
 - `targetProviders` / `targetModels`：除了默认的 `codex` 订阅账号和 GPT 模型正则外，可按需追加自定义 provider ID 或模型别名/路由组名。
 - `onProbeError`：探针出错（超时/429/5xx）时对原本正常账号的处理策略，可选 `"allow"`（默认）、`"skip"` 或 `"defer"`。
 
@@ -109,7 +113,7 @@ npm test
 - `iqtest.hooks.js`：Bun 异步请求钩子与探针调度入口。
 - `lib/config.js`：选项规范化与目标账号/模型匹配。
 - `lib/schedule.js`：按天（支持时区与夏令时）和按间隔调度计算。
-- `lib/methods.js`：可扩展检测方法注册表及“日本首相法”防误判逻辑。
+- `lib/methods.js`：可扩展检测方法注册表及“日本首相法”判定逻辑。
 - `lib/state.js`：持久化状态机、原子写入与中间件快照同步。
 - `lib/probe.js`：探针请求构造、多协议响应解析（含 SSE 回退）与网关调用。
 - `test/`：单元测试与多账号跨天端到端模拟测试。
