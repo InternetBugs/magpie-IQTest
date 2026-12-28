@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./service.js",
   "description": "Magpie plugin that detects degraded GPT/Codex accounts using configurable probes (default: daily Japan PM check) and defers them until they pass again the next day.",
   "keywords": [
     "magpie-plugin",
@@ -21,6 +22,27 @@
   "magpie": {
     "middleware": "./iqtest.middleware.js",
     "hooks": "./iqtest.hooks.js",
+    "panels": [
+      {
+        "slot": "settings",
+        "title": "IQTest Settings",
+        "titles": {
+          "zh": "降智检测设置"
+        },
+        "file": "./ui/settings.html"
+      }
+    ],
+    "page": {
+      "title": "IQTest",
+      "titles": {
+        "zh": "降智检测"
+      },
+      "file": "./page/index.html",
+      "service": {
+        "port": 3527,
+        "option": "boardPort"
+      }
+    },
     "options": {
       "enabled": true,
       "gatewayTimeoutMs": 25000,
@@ -43,7 +65,8 @@
       "discoverNewAccounts": true,
       "onProbeError": "allow",
       "retryAfterMinutes": 5,
-      "syncSettleMs": 1100
+      "syncSettleMs": 1100,
+      "boardPort": 3527
     }
   }
 }

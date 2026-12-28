@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>降智检测看板 · magpie-iqtest</title>
+  <link rel="stylesheet" href="board.css" />
+  <script src="board.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="title-block">
+        <h1>降智检测看板</h1>
+        <p id="subtitle" class="subtitle">正在读取状态…</p>
+      </div>
+      <div class="toolbar">
+        <button id="refreshBtn" type="button">刷新</button>
+        <button id="clearDeferredBtn" type="button">清空延后记录</button>
+      </div>
+    </header>
+
+    <section class="summary" aria-label="状态概览">
+      <div class="stat">
+        <div class="stat-label">插件状态</div>
+        <div id="statEnabled" class="stat-value">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">测试模型</div>
+        <div id="statModel" class="stat-value mono">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">目标账号</div>
+        <div id="statKinds" class="stat-value mono">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">已记录 / 通过 / 延后</div>
+        <div id="statCounts" class="stat-value mono">—</div>
+      </div>
+    </section>
+
+    <section id="methodCard" class="method-card" aria-label="当前检测方法">
+      <div class="method-head">
+        <span class="method-title" id="methodName">—</span>
+        <span id="methodRule" class="method-rule"></span>
+      </div>
+      <p id="methodPrompt" class="method-prompt"></p>
+    </section>
+
+    <section class="table-card" aria-label="账号体检记录">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>账号标识</th>
+              <th>类型</th>
+              <th>状态</th>
+              <th>最近回答 / 原因</th>
+              <th>下次重测</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="accountsBody"></tbody>
+        </table>
+      </div>
+      <div id="emptyState" class="empty" hidden>
+        暂无检测记录。第一次调用 GPT/Codex 模型后，各个账号的体检结果会自动出现在这里。
+      </div>
+    </section>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+  </div>
+</body>
+</html>

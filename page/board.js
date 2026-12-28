@@ -1,0 +1,232 @@
+const params = new URLSearchParams(window.location.search);
+const darkParam = params.get("dark");
+if (darkParam === "1") {
+  document.documentElement.setAttribute("data-theme", "dark");
+} else if (darkParam === "0") {
+  document.documentElement.setAttribute("data-theme", "light");
+}
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+let toastTimer = null;
+function showToast(text) {
+  el("toast").textContent = text;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el("toast").textContent = "";
+  }, 2600);
+}
+
+function shortRef(ref) {
+  const s = String(ref || "");
+  if (s.length <= 12) return s;
+  return `${s.slice(0, 6)}…${s.slice(-4)}`;
+}
+
+function formatTime(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  return new Date(n).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function createBadge(entry) {
+  const span = document.createElement("span");
+  if (entry.status === "passed" && !entry.blocked) {
+    span.className = "badge badge-ok";
+    span.textContent = "已通过";
+    return span;
+  }
+  if (entry.status === "deferred") {
+    span.className = "badge badge-warn";
+    const days = Number(entry.consecutiveDegraded) || 1;
+    span.textContent = days > 1 ? `已延后（第 ${days} 天）` : "已延后";
+    return span;
+  }
+  span.className = "badge badge-err";
+  span.textContent = entry.blocked ? "异常（已跳过）" : "异常";
+  return span;
+}
+
+function formatNextCheck(entry, schedule) {
+  if (schedule && schedule.mode === "interval") {
+    return formatTime(entry.retryAfterMs || entry.nextCheckAtMs);
+  }
+  if (entry.retryAfterMs && entry.status !== "passed") {
+    return `${formatTime(entry.retryAfterMs)} 重试`;
+  }
+  return entry.nextCheckDate || formatTime(entry.nextCheckAtMs);
+}
+
+function renderState(data) {
+  const cfg = data.config || {};
+  const schedule = cfg.schedule || {};
+  const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  const passed = accounts.filter((a) => a.status === "passed" && !a.blocked).length;
+  const deferred = accounts.filter((a) => a.status === "deferred").length;
+
+  el("subtitle").textContent = data.updatedAt
+    ? `上次更新：${new Date(data.updatedAt).toLocaleString("zh-CN")}（rev ${data.revision || 0}）`
+    : "尚未执行过任何检测";
+
+  el("statEnabled").textContent = cfg.enabled === false ? "已停用" : "运行中";
+  el("statModel").textContent = cfg.probeModel || "跟随请求模型";
+  el("statKinds").textContent = (cfg.targetKinds || ["codex"]).join(", ") || "codex";
+  el("statCounts").textContent = `${accounts.length} / ${passed} / ${deferred}`;
+
+  const method = cfg.method || {};
+  el("methodName").textContent = method.name || method.id || "—";
+  el("methodPrompt").textContent = method.prompt || "未配置提示词";
+  if (Array.isArray(method.passPatterns) && method.passPatterns.length > 0) {
+    const first = method.passFirst ? "优先" : "其次";
+    el("methodRule").textContent = `正常：${method.passPatterns[0]}（${first}） / 降智：${(method.failPatterns || [])[0] || "无"}`;
+  } else {
+    el("methodRule").textContent = `降智关键词：${(method.failPatterns || []).join("、") || "无"}`;
+  }
+
+  const tbody = el("accountsBody");
+  tbody.textContent = "";
+  const empty = el("emptyState");
+  empty.hidden = accounts.length > 0;
+
+  for (const entry of accounts) {
+    const tr = document.createElement("tr");
+
+    const nameTd = document.createElement("td");
+    const nameDiv = document.createElement("div");
+    nameDiv.className = "acct-name";
+    nameDiv.textContent = entry.name || entry.provider || "未命名账号";
+    const refDiv = document.createElement("div");
+    refDiv.className = "acct-ref";
+    refDiv.title = entry.ref;
+    refDiv.textContent = entry.provider
+      ? `${entry.provider} · ${shortRef(entry.ref)}`
+      : shortRef(entry.ref);
+    nameTd.append(nameDiv, refDiv);
+
+    const kindTd = document.createElement("td");
+    kindTd.className = "mono";
+    kindTd.textContent = entry.kind || "—";
+
+    const statusTd = document.createElement("td");
+    statusTd.append(createBadge(entry));
+
+    const ansTd = document.createElement("td");
+    ansTd.className = "answer-cell";
+    const summaryText = entry.lastAnswer || entry.lastError || entry.lastReason || "—";
+    ansTd.textContent = summaryText;
+    ansTd.title = [entry.lastAnswer, entry.lastReason, entry.lastError].filter(Boolean).join("\n");
+
+    const nextTd = document.createElement("td");
+    nextTd.className = "mono";
+    nextTd.textContent = formatNextCheck(entry, schedule);
+
+    const actTd = document.createElement("td");
+    actTd.className = "col-actions";
+    const actWrap = document.createElement("div");
+    actWrap.className = "row-actions";
+
+    const retestBtn = document.createElement("button");
+    retestBtn.type = "button";
+    retestBtn.textContent = "立即重测";
+    retestBtn.addEventListener("click", () => retestAccount(entry.ref, retestBtn));
+    actWrap.append(retestBtn);
+
+    if (entry.blocked || entry.status === "error") {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.textContent = "解除延后";
+      clearBtn.addEventListener("click", () => clearAccount(entry.ref, clearBtn));
+      actWrap.append(clearBtn);
+    }
+
+    actTd.append(actWrap);
+    tr.append(nameTd, kindTd, statusTd, ansTd, nextTd, actTd);
+    tbody.append(tr);
+  }
+}
+
+async function fetchState() {
+  const res = await fetch("api/state", { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function refresh(silent = false) {
+  const btn = el("refreshBtn");
+  btn.disabled = true;
+  try {
+    const data = await fetchState();
+    renderState(data);
+    if (!silent) showToast("已刷新");
+  } catch (err) {
+    showToast(`刷新失败：${String(err?.message || err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function retestAccount(ref, btn) {
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = "检测中…";
+  try {
+    const res = await fetch(`api/accounts/${encodeURIComponent(ref)}/retest`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    renderState(data.state);
+    const verdict = data.result?.verdict;
+    const label = verdict === "passed" ? "正常通过" : verdict === "degraded" ? "判定降智（已延后）" : "检测异常";
+    showToast(`重测完成：${label}`);
+  } catch (err) {
+    showToast(`重测失败：${String(err?.message || err)}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+async function clearAccount(ref, btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch(`api/accounts/${encodeURIComponent(ref)}/clear`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    renderState(data.state);
+    showToast("已清除该账号记录，下次请求会重新检测");
+  } catch (err) {
+    showToast(`操作失败：${String(err?.message || err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function clearAllDeferred() {
+  const btn = el("clearDeferredBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("api/clear-deferred", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    renderState(data.state);
+    showToast(data.cleared > 0 ? `已清空 ${data.cleared} 条延后记录` : "当前没有延后记录");
+  } catch (err) {
+    showToast(`清空失败：${String(err?.message || err)}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+el("refreshBtn").addEventListener("click", () => refresh(false));
+el("clearDeferredBtn").addEventListener("click", clearAllDeferred);
+refresh(true);
