@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { isTargetAccount, normalizeOptions, shouldInspectModel } from "./lib/config.js";
+import { createAliasSyncer } from "./lib/alias-sync.js";
 import { evaluateAnswer, resolveMethod } from "./lib/methods.js";
 import { matchesProbeAccount, PROBE_FIELD, sendProbe } from "./lib/probe.js";
 import { computeNextWindow, getDateKey, isAccountDue } from "./lib/schedule.js";
@@ -68,6 +69,13 @@ export function createHooks(deps = {}) {
 
   const inFlight = new Map();
   const lastScan = new Map();
+  const aliasSyncer = createAliasSyncer({
+    middlewarePath,
+    fetchImpl,
+    now,
+    logger,
+    execFile: deps.execFile,
+  });
 
   async function runProbeCycle(options, probeModel, signal) {
     const startMs = now();
@@ -241,6 +249,8 @@ export function createHooks(deps = {}) {
       }, now);
       middlewareChanged ||= saved.middlewareChanged;
       state = saved.state;
+      // Account aliases are reconciled in the background so the slow CLI never delays requests.
+      void aliasSyncer.sync(options);
     }
     if (completed) {
       for (const [model, scan] of lastScan) {

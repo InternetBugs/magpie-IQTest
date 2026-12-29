@@ -24,6 +24,8 @@ const DEFAULTS = {
   onProbeError: "allow",
   retryAfterMinutes: 5,
   syncSettleMs: 1100,
+  syncAliases: true,
+  aliasPrefix: "⚠降智 ",
   boardPort: 3527,
 };
 
@@ -333,6 +335,9 @@ function populateForm(raw) {
   el("optMaxProbes").value = intOr(opts.maxProbesPerRequest, 3, 1, 10);
   el("optBoardPort").value = intOr(opts.boardPort, 3527, 1, 65535);
   el("optDiscoverNew").checked = opts.discoverNewAccounts !== false;
+  el("optSyncAliases").checked = opts.syncAliases !== false;
+  el("optAliasPrefix").value =
+    typeof opts.aliasPrefix === "string" && opts.aliasPrefix ? opts.aliasPrefix : DEFAULTS.aliasPrefix;
 
   renderProviderPicker();
   renderModelPicker();
@@ -383,6 +388,8 @@ function collectOptions() {
     onProbeError: el("optOnProbeError").value,
     retryAfterMinutes: intOr(el("optRetryAfter").value, 5, 1, 1440),
     syncSettleMs: intOr(currentOptions.syncSettleMs, DEFAULTS.syncSettleMs, 0, 5000),
+    syncAliases: el("optSyncAliases").checked,
+    aliasPrefix: el("optAliasPrefix").value.trim() || DEFAULTS.aliasPrefix,
     boardPort: intOr(el("optBoardPort").value, 3527, 1, 65535),
   };
 
