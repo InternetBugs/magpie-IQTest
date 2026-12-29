@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createHooks } from "../iqtest.hooks.js";
 import * as middleware from "../iqtest.middleware.js";
-import { createStatusServer, parseGatewayModels } from "../lib/status-server.js";
+import { buildStatePayload, createStatusServer, parseGatewayModels } from "../lib/status-server.js";
 import {
   createEmptyState,
   loadState,
@@ -281,6 +281,30 @@ test("status server serves board, enforces loopback origin/host, and handles ret
     assert.equal(payload.accounts[0].ref, "ref-a");
     assert.equal(payload.accounts[0].blocked, true);
 
+    // Old records outside the current target are hidden from the board until selected again.
+    const legacy = loadState(statePath);
+    recordProbeOutcome(
+      legacy,
+      { ref: "ref-vanora", provider: "vanora", name: "Vanora", kind: "plugin", model: "gpt-5" },
+      { verdict: "passed", answer: "高市早苗", reason: "ok" },
+      nowMs,
+      opts,
+    );
+    saveState(statePath, legacy);
+    const filteredRes = await fetch(`${base}/api/state`, { headers: frameHeaders });
+    assert.equal(filteredRes.status, 200);
+    const filtered = await filteredRes.json();
+    assert.deepEqual(filtered.accounts.map((a) => a.ref), ["ref-a", "ref-b"]);
+
+    assert.equal(Object.keys(loadState(statePath).accounts).length, 3, "old record is kept on disk");
+
+    // Selecting that provider as the target brings its records back.
+    const withVanora = buildStatePayload(
+      legacy,
+      normalizeOptions({ ...opts, targetProviders: ["vanora"], targetKinds: [] }),
+    );
+    assert.deepEqual(withVanora.accounts.map((a) => a.ref), ["ref-vanora"]);
+
     // GET /api/models filters gateway models by selected provider.
     const parsedAll = parseGatewayModels({
       data: [
@@ -329,10 +353,10 @@ test("status server serves board, enforces loopback origin/host, and handles ret
     assert.equal(clearAllJson.state.accounts.length, 1);
     assert.equal(clearAllJson.state.accounts[0].ref, "ref-b");
 
-    // POST /api/accounts/ref-b/clear removes ref-b.
+    // POST /api/accounts/ref-b/clear removes ref-b. The hidden Vanora record is kept on disk.
     const clearOneRes = await fetch(`${base}/api/accounts/ref-b/clear`, { method: "POST" });
     assert.equal(clearOneRes.status, 200);
-    assert.equal(Object.keys(loadState(statePath).accounts).length, 0);
+    assert.deepEqual(Object.keys(loadState(statePath).accounts), ["ref-vanora"]);
   } finally {
     await srv.close();
     fs.rmSync(dir, { recursive: true, force: true });
