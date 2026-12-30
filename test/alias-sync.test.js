@@ -22,7 +22,7 @@ function setup(t, execFile) {
 }
 
 test("desiredAlias prefixes the original name", () => {
-  assert.equal(desiredAlias("acc@example.com · Team", {}), "降智 acc@example.com · Team");
+  assert.equal(desiredAlias("acc@example.com · Team", {}), "⚠降智 acc@example.com · Team");
   assert.equal(desiredAlias("x", { aliasPrefix: "[降智] " }), "[降智] x");
 });
 
@@ -40,7 +40,7 @@ test("blocked accounts get an alias and restoring clears it", async (t) => {
 
   const applied = await syncer.sync(options);
   assert.equal(applied.changed, true);
-  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "降智 A · Team"]);
+  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "⚠降智 A · Team"]);
   assert.equal(loadState(statePath).aliases["ref-a"].original, "");
 
   calls.length = 0;
@@ -69,7 +69,7 @@ test("existing alias is preserved and restored after unblock", async (t) => {
   saveState(statePath, state);
 
   await syncer.sync(options);
-  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "降智 主力号"]);
+  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "⚠降智 主力号"]);
   assert.equal(loadState(statePath).aliases["ref-a"].original, "主力号");
   assert.equal(loadState(statePath).aliases["ref-a"].baseName, "主力号");
 
@@ -97,14 +97,14 @@ test("CLI failure keeps the account pending for the next sync", async (t) => {
   assert.deepEqual(loadState(statePath).aliases, {});
   fail = false;
   assert.equal((await syncer.sync(options)).changed, true);
-  assert.equal(loadState(statePath).aliases["ref-a"].applied, "降智 A · Team");
+  assert.equal(loadState(statePath).aliases["ref-a"].applied, "⚠降智 A · Team");
 });
 
 test("repeated degraded runs do not double the prefix and restore the original alias", async (t) => {
   const calls = [];
   const { statePath, options, syncer } = setup(t, (exe, args, opts, cb) => {
     calls.push(args);
-    if (args[2] === "--json") cb(null, JSON.stringify([{ user: "A · Team", alias: "降智 主力号" }]), "");
+    if (args[2] === "--json") cb(null, JSON.stringify([{ user: "A · Team", alias: "⚠降智 主力号" }]), "");
     else cb(null, "ok", "");
   });
   const state = createEmptyState();
@@ -112,7 +112,7 @@ test("repeated degraded runs do not double the prefix and restore the original a
     { verdict: "degraded", reason: "x", answer: "" }, Date.now(), options);
   saveState(statePath, state);
   await syncer.sync(options);
-  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "降智 主力号"]);
+  assert.deepEqual(calls.at(-1), ["accounts", "alias", "codex", "A · Team", "⚠降智 主力号"]);
 
   const again = loadState(statePath);
   recordProbeOutcome(again, { ref: "ref-a", kind: "codex", name: "A · Team" },
@@ -121,5 +121,5 @@ test("repeated degraded runs do not double the prefix and restore the original a
   calls.length = 0;
   await syncer.sync(options);
   assert.equal(calls.filter((a) => a[1] === "alias").length, 0);
-  assert.equal(loadState(statePath).aliases["ref-a"].applied, "降智 主力号");
+  assert.equal(loadState(statePath).aliases["ref-a"].applied, "⚠降智 主力号");
 });
