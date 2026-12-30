@@ -1,6 +1,6 @@
 {
   "name": "magpie-iqtest",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "main": "./service.js",
   "license": "MIT",
@@ -78,7 +78,9 @@
         "deferMinutes": 1440
       },
       "method": "japan-pm",
-      "targetKinds": ["codex"],
+      "targetKinds": [
+        "codex"
+      ],
       "targetProviders": [],
       "targetModels": [],
       "modelPattern": "(?:^|/)(?:gpt|o[134](?:-|$)|chatgpt|codex)",
