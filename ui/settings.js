@@ -25,7 +25,7 @@ const DEFAULTS = {
   retryAfterMinutes: 5,
   syncSettleMs: 1100,
   syncAliases: true,
-  aliasPrefix: "⚠降智 ",
+  aliasPrefix: "降智 ",
   boardPort: 3527,
 };
 
