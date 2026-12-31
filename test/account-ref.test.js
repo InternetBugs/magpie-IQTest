@@ -39,15 +39,19 @@ test("computeAccountRef lowercases user and plan and appends \\0 per part", () =
 
 test("buildRefIndex maps refs to account identities", () => {
   const rows = [
-    { kind: "codex", user: "exloli1599@icloud.com · Team · 4c9e7b93", plan: "team" },
+    // gateway /v1/magpie/accounts shape: agent in provider, kind is the row type
+    { provider: "codex", kind: "account", user: "exloli1599@icloud.com · Team · 4c9e7b93", plan: "team" },
     { provider: "codex", user: "cookiefish1599@gmail.com · Team", plan: "team" },
+    // CLI `accounts <agent> --json` shape: agent in agent/kind
+    { agent: "codex", user: "cli-user@x", plan: "team" },
     { user: "no-agent@x" },
     null,
   ];
   const index = buildRefIndex(LIVE_KEY, LIVE_NAME, rows);
   assert.equal(index.get("8f9731a5c4a2d714e02cfc56d3dc04f9").user, "exloli1599@icloud.com · Team · 4c9e7b93");
   assert.equal(index.get("dd4c3419ece463e73b29ef149c6eacb8").user, "cookiefish1599@gmail.com · Team");
-  assert.equal(index.size, 2);
+  assert.ok(index.get(computeAccountRef(LIVE_KEY, LIVE_NAME, "codex", "cli-user@x", "team")));
+  assert.equal(index.size, 3);
   assert.equal(buildRefIndex(null, LIVE_NAME, rows).size, 0);
   assert.equal(buildRefIndex(LIVE_KEY, "", rows).size, 0);
 });
